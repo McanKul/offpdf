@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## Unreleased
 
+### Added
+
+- Added an on-device compatibility check for optional local AI models. It reports supported, limited, and unsupported states with a reason and recommendation before a model is installed, without affecting the PDF tools.
+
 ## 0.5.1 - 2026-12-03
 
 ### Added
@@ -23,7 +27,6 @@ All notable project changes should be documented here.
 ### Known issues
 
 - Some real-device HEIC/HEIF files may still crash on Windows; investigation continues in issue #14.
-
 
 ## 0.5.0 - 2026-10-25
 
