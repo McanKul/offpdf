@@ -7,6 +7,7 @@ All notable project changes should be documented here.
 ### Added
 
 - Added a strict, versioned action-plan schema for the private local assistant. Plans map only to existing PDF tools, use 1-based workspace indexes instead of paths, reuse the manual tools' defaults, reject unknown fields/tools/enums, never accept passwords from the model, and include valid/invalid fixtures plus a documented validation API (issue #89).
+- Added deterministic, bounded page-chunk retrieval and strict citation verification for the private local assistant. Answers and summaries can only cite retrieved chunks with quotes found in the source text; evidence-free or unverifiable answers are rejected. Retrieval is Unicode-aware and covered by multilingual fixtures and tests (issue #87).
 
 ## 0.5.1 - 2026-12-03
 
