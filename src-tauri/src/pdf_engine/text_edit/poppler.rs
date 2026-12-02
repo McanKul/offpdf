@@ -472,7 +472,8 @@ fn add_coverage(cover: &mut [i64], at: usize, v: i64) {
 /// differing pixel lies inside one of its own masks. A pixel of a glyph no edit changes (`near`)
 /// outside the edited glyphs' own boxes is outside the masks too (review-verify HIGH-A: a narrow
 /// follower lies within the masks' slack), and more than `RENDER_KEPT_PIXELS_MAX` of them fail
-/// the check on their own.
+/// the check on their own. The old and new bounds of a moved image are also permitted regions;
+/// every other pixel remains subject to the same outside-change limit.
 ///
 /// One pass over the rows: the union of the masks (and of the kept and own boxes) covering a row
 /// is a coverage difference array updated only where a box starts or ends (O(pixels +
@@ -486,6 +487,7 @@ pub(crate) fn check_pixels(
     geom: &PageGeometry,
     edits: &[(ExpectedRun, [f64; 4], [f64; 4], String)],
     near: &NearGlyphs,
+    image_regions: &[[f64; 4]],
     dpi: u32,
 ) -> Result<Vec<bool>, (&'static str, String)> {
     if src.w != dst.w || src.h != dst.h {
@@ -501,6 +503,10 @@ pub(crate) fn check_pixels(
         return Ok(visible);
     }
     let masks = pixel_masks(edits, geom, dpi, w, h);
+    let image_boxes: Vec<PixelBox> = image_regions
+        .iter()
+        .filter_map(|r| pixel_box(*r, geom, dpi, RENDER_MASK_PAD_PX, (w, h)))
+        .collect();
     let layers = Layers::new(edits, near, &masks, geom, dpi, (w, h));
     // Rows each edit's masks span (a quick reject for rows far from the edit).
     let spans: Vec<(usize, usize)> = masks
@@ -513,6 +519,7 @@ pub(crate) fn check_pixels(
         .collect();
     // Coverage events: (row, column, layer, ±1) where a box starts (y0) or ends (y1).
     let boxes = (masks.iter().flatten().map(|m| (SLACK, m)))
+        .chain(image_boxes.iter().map(|m| (SLACK, m)))
         .chain(layers.kept.iter().map(|m| (KEPT, m)))
         .chain(layers.own.iter().map(|m| (OWN, m)));
     let mut events: Vec<(usize, usize, usize, i64)> = boxes
@@ -609,10 +616,11 @@ pub fn check_independent(
     geom: &PageGeometry,
     edits: &[(ExpectedRun, [f64; 4], [f64; 4], String)],
     near: &NearGlyphs,
+    image_regions: &[[f64; 4]],
     dpi: u32,
 ) -> Result<IndependentReport, (&'static str, String)> {
     let words = check_words(src_words, dst_words, geom, edits, near)?;
-    let visible = check_pixels(src_raster, dst_raster, geom, edits, near, dpi)?;
+    let visible = check_pixels(src_raster, dst_raster, geom, edits, near, image_regions, dpi)?;
     if let Some(fail) = words.gone {
         return Err(fail);
     }
