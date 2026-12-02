@@ -44,14 +44,8 @@ fn exe_name(tool: &str) -> String {
 /// `render.rs`, then the bare name (PATH).
 fn poppler_standalone(tool: &str) -> PathBuf {
     let exe = exe_name(tool);
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-    {
-        let candidate = dir.join("binaries").join(&exe);
-        if candidate.is_file() {
-            return candidate;
-        }
+    if let Some(bundled) = qpdf::bundled_tool_standalone(&exe) {
+        return bundled;
     }
     if !cfg!(windows) {
         for dir in POPPLER_DIRS {

@@ -1,0 +1,33 @@
+name: Linux x64 AppImage Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-appimage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux-x64:
+    name: Build and verify Linux x64 AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build and smoke-test in Debian 12 x64 containers
+        run: ./scripts/local-linux-appimage.sh
+
+      - name: Preserve verified build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: offpdf-linux-x64-${{ github.sha }}
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.AppImage.sha256
+          if-no-files-found: error
