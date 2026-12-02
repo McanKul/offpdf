@@ -1,7 +1,9 @@
 //! qpdf binary resolution and small qpdf-backed queries.
 
 use crate::error::AppError;
-use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::Manager;
 
@@ -14,18 +16,67 @@ fn exe_name() -> &'static str {
     }
 }
 
+/// Resolve a packaged engine without a Tauri handle. AppImage resources live
+/// under usr/lib/<app-name>/, not beside the executable in usr/bin/.
+pub(crate) fn bundled_tool_standalone(exe: &str) -> Option<PathBuf> {
+    let current = std::env::current_exe().ok()?;
+    bundled_tool_for_executable(&current, exe)
+}
+
+fn bundled_tool_for_executable(current: &Path, exe: &str) -> Option<PathBuf> {
+    let parent = current.parent()?;
+    let beside_exe = parent.join("binaries").join(exe);
+    if beside_exe.is_file() {
+        return Some(beside_exe);
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Some(usr_dir) = parent.parent() {
+        for app_name in [
+            current.file_stem()?,
+            OsStr::new("OffPDF"),
+            OsStr::new("offpdf"),
+        ] {
+            let candidate = usr_dir
+                .join("lib")
+                .join(app_name)
+                .join("binaries")
+                .join(exe);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod appimage_tests {
+    use super::bundled_tool_for_executable;
+
+    #[test]
+    fn standalone_engine_finds_product_named_appimage_resources() {
+        let root = std::env::temp_dir().join(format!(
+            "offpdf-appimage-resources-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let engine = root.join("usr/lib/OffPDF/binaries/qpdf");
+        std::fs::create_dir_all(engine.parent().unwrap()).unwrap();
+        std::fs::write(&engine, b"").unwrap();
+        let current = root.join("usr/bin/offpdf");
+        assert_eq!(bundled_tool_for_executable(&current, "qpdf"), Some(engine));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 /// Locate qpdf without a Tauri handle (Edit PDF `--check`, tests).
 pub fn resolve_qpdf_standalone() -> PathBuf {
     let exe = exe_name();
 
-    // Bundled next to the executable.
-    if let Ok(cur) = std::env::current_exe() {
-        if let Some(parent) = cur.parent() {
-            let candidate = parent.join("binaries").join(exe);
-            if candidate.exists() {
-                return candidate;
-            }
-        }
+    if let Some(bundled) = bundled_tool_standalone(exe) {
+        return bundled;
     }
 
     // Common absolute install locations. A Finder-launched .app does NOT
