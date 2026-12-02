@@ -14,6 +14,7 @@
 mod bytes;
 mod cff_scale;
 mod diff;
+mod image;
 mod layout;
 mod masks;
 mod style;
@@ -32,11 +33,12 @@ use crate::pdf_engine::text_edit::reasons::{
 use crate::pdf_engine::text_edit::runs::PageModel;
 use crate::pdf_engine::text_edit::state::Paint;
 use crate::pdf_engine::text_edit::verify;
+#[cfg(test)]
+pub(crate) use bytes::assemble_page_plan;
+
 use crate::pdf_engine::validate_output::ContentDigest;
 use std::collections::HashMap;
 use std::sync::Arc;
-
-pub(crate) use bytes::assemble_page_plan;
 
 // Edit input types are defined here; dto.rs re-exports them and edit_overlay.rs uses
 // `text_edit::rewrite::SourceTextStyleIn`.
@@ -60,6 +62,20 @@ impl SourceTextStyleIn {
     }
 }
 
+/// A user-space displacement of a source line, relative to where the line is in the source file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveIn {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl MoveIn {
+    pub fn is_zero(&self) -> bool {
+        self.x == 0.0 && self.y == 0.0
+    }
+}
+
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextEditIn {
@@ -68,6 +84,38 @@ pub struct TextEditIn {
     pub text: String,
     #[serde(default)]
     pub style: SourceTextStyleIn,
+    /// Move the line by this unrotated user-space delta (text changes may move too).
+    #[serde(default, rename = "move")]
+    pub move_by: Option<MoveIn>,
+}
+
+/// A request to move one directly painted image occurrence on its page. The locator is the v2
+/// occurrence id returned by `inspect_text_page` (`…:i:p{start}-{end}:{ordinal}`).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageEditIn {
+    pub locator: String,
+    #[serde(default, rename = "move")]
+    pub move_by: MoveIn,
+}
+
+/// One accepted image move: the original `Do` span and the CTM it is painted with, plus the
+/// expected CTM after the two non-destructive inserts.
+#[derive(Debug, Clone)]
+pub struct ImagePlan {
+    pub locator: String,
+    /// The `Do`'s span in the page's joined content (never replaced).
+    pub span: Span,
+    /// The content part holding it, and the local insertion points.
+    pub part: usize,
+    pub local_prefix: Span,
+    pub local_suffix: Span,
+    pub old_ctm: [f64; 6],
+    pub new_ctm: [f64; 6],
+    /// The `cm` operands: the page-space delta expressed in the image's CTM units.
+    pub translate: [f64; 2],
+    pub old_bbox: [f64; 4],
+    pub new_bbox: [f64; 4],
 }
 
 /// What the replacement sets. Numbers are the values read back from what is written.
@@ -143,6 +191,8 @@ pub struct ExpectedRun {
     pub glyphs: Vec<(Vec<u8>, u64, Code)>,
     pub prefix_glyphs: usize,
     pub suffix_glyphs: usize,
+    /// The user-space displacement of the whole line (the move request, after validation).
+    pub move_user: (f64, f64),
     /// Displacement of the first kept suffix glyph (`Δ·dir`).
     pub shift_user: (f64, f64),
     /// Suffix glyph index (in `glyphs`) from which the displacement is 0 (a column gap absorbed Δ).
@@ -209,7 +259,7 @@ pub struct EditVerdict {
 }
 
 impl EditVerdict {
-    fn failed(run_id: &str, problem: EditProblem) -> EditVerdict {
+    pub(crate) fn failed(run_id: &str, problem: EditProblem) -> EditVerdict {
         EditVerdict {
             run_id: run_id.to_string(),
             problem: Some(problem),
@@ -225,6 +275,8 @@ impl EditVerdict {
 pub struct PagePlan {
     pub page_index: u32,
     pub runs: Vec<RunPlan>,
+    /// One per moved image, in request order.
+    pub images: Vec<ImagePlan>,
     /// Sorted by joined start.
     pub splices: Vec<Splice>,
     pub expected_parts: Vec<Vec<u8>>,
@@ -285,17 +337,32 @@ pub fn plan_page(
     model: &PageModel,
     edits: &[TextEditIn],
 ) -> Result<PlanOutcome, AppError> {
-    if edits.len() > EDITS_PER_PAGE_MAX {
-        return Err(too_many_edits(edits.len()));
+    plan_page_with_images(ctx, model, edits, &[])
+}
+
+/// Plans text changes and image moves of one page together. A page with only image moves is
+/// planned too (the text-only path never was); verdicts are in request order, text edits first.
+pub fn plan_page_with_images(
+    ctx: &SnapshotContext,
+    model: &PageModel,
+    edits: &[TextEditIn],
+    images: &[ImageEditIn],
+) -> Result<PlanOutcome, AppError> {
+    if edits.len().saturating_add(images.len()) > EDITS_PER_PAGE_MAX {
+        return Err(too_many_edits(edits.len().saturating_add(images.len())));
     }
     for e in edits {
         style::validate_style(&e.style)?;
+        style::validate_move(e.move_by)?;
+    }
+    for e in images {
+        style::validate_move(Some(e.move_by))?;
     }
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for e in edits {
         *counts.entry(e.run_id.as_str()).or_insert(0) += 1;
     }
-    let mut verdicts = Vec::with_capacity(edits.len());
+    let mut verdicts = Vec::with_capacity(edits.len().saturating_add(images.len()));
     let mut runs: Vec<RunPlan> = Vec::new();
     let mut masks = masks::MaskFonts::new(ctx.doc());
     for e in edits {
@@ -331,13 +398,41 @@ pub fn plan_page(
             Err(p) => verdicts.push(EditVerdict::failed(&e.run_id, p)),
         }
     }
-    if verdicts.iter().any(|v| v.problem.is_some()) || runs.is_empty() {
+    let mut image_counts: HashMap<&str, usize> = HashMap::new();
+    for e in images {
+        *image_counts.entry(e.locator.as_str()).or_insert(0) += 1;
+    }
+    let mut image_plans: Vec<ImagePlan> = Vec::new();
+    for e in images {
+        if image_counts.get(e.locator.as_str()).copied().unwrap_or(0) > 1 {
+            verdicts.push(EditVerdict::failed(
+                &e.locator,
+                problem(
+                    EditProblemCode::EditConflict,
+                    "the same image is moved twice",
+                ),
+            ));
+            continue;
+        }
+        let (verdict, plan) = image::plan_image(ctx, model, e, &runs, &image_plans);
+        if let Some(p) = plan {
+            image_plans.push(p);
+        }
+        verdicts.push(verdict);
+    }
+    if verdicts.iter().any(|v| v.problem.is_some()) || (runs.is_empty() && image_plans.is_empty())
+    {
         return Ok(PlanOutcome {
             verdicts,
             plan: None,
         });
     }
-    let plan = assemble_page_plan(&model.content, model.page_index, runs);
+    let plan = bytes::assemble_page_plan_with_images(
+        &model.content,
+        model.page_index,
+        runs,
+        image_plans,
+    );
     self_check(ctx, model, &plan)?;
     Ok(PlanOutcome {
         verdicts,
@@ -381,11 +476,17 @@ fn plan_edit(
         .ok_or_else(|| problem(EditProblemCode::EditVerifyFailed, "run without members"))?;
     let primary_model: Option<Arc<FontModel>> = primary.font.clone();
     let mut wanted = style::normalise(run, &edit.style);
+    let move_by = edit.move_by.unwrap_or_default();
     if edit.text.is_empty() {
-        // Removing a line draws nothing: there is no style to apply.
+        // Removing a line draws nothing: there is no style or place to apply.
         wanted = SourceTextStyleIn::default();
     }
-    if edit.text == run.text && wanted.is_empty() {
+    let move_user = if edit.text.is_empty() || move_by.is_zero() {
+        (0.0, 0.0)
+    } else {
+        (move_by.x, move_by.y)
+    };
+    if edit.text == run.text && wanted.is_empty() && move_user == (0.0, 0.0) {
         return Ok((
             EditVerdict {
                 run_id: run.id.clone(),
@@ -411,7 +512,7 @@ fn plan_edit(
         None => model.surface(run),
     };
     let new_units = diff::new_units(model, run, &surface, &target, &edit.text)?;
-    let laid = layout::lay_out(masks, model, run, &surface, &target, &new_units)?;
+    let laid = layout::lay_out(masks, model, run, &surface, &target, &new_units, move_user)?;
     if laid.text != edit.text {
         // Every later check compares the file with the request, not with the planner's reading
         // of its own glyphs; a plan that would not read back as typed never leaves here.

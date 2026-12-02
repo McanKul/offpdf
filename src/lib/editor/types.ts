@@ -7,7 +7,7 @@
  * See EDIT_MODEL.md for the full contract.
  */
 
-import type { SourceTextStyle } from "../types";
+import type { SourceTextStyle, TextVec } from "../types";
 
 /** Axis-aligned box in unrotated PDF user space (points). `geometry.box` is the
  * pdf.js visible window and the export mapping window. */
@@ -65,7 +65,8 @@ export type EditObjectKind =
   | "strikeout"
   | "markupInk"
   | "redact"
-  | "sourceText";
+  | "sourceText"
+  | "sourceImage";
 
 export type ClosedShapeKind =
   | "rect"
@@ -274,6 +275,23 @@ export interface SourceTextObject extends EditObjectBase {
   text: string;
   /** Only fields that differ from the original. */
   style: SourceTextStyle;
+  /** Unrotated user-space displacement from the original line, omitted when it stays put. */
+  move?: TextVec;
+}
+
+/**
+ * A move of an image already painted by the PDF (issue #129). Not an overlay: Save rewrites the
+ * page's own content stream. One object per `(pageIndex, locator)`; only `rect`/`move` change.
+ */
+export interface SourceImageObject extends EditObjectBase {
+  kind: "sourceImage";
+  locked: true;
+  locator: string;
+  sourceFingerprint: string;
+  /** 0-based page in the source file. */
+  sourcePageIndex: number;
+  /** Unrotated user-space displacement from the source position, omitted when it stays put. */
+  move?: TextVec;
 }
 
 export type EditObject =
@@ -296,7 +314,8 @@ export type EditObject =
   | StrikeoutObject
   | MarkupInkObject
   | RedactObject
-  | SourceTextObject;
+  | SourceTextObject
+  | SourceImageObject;
 
 /** Bounds of a line segment. */
 export function lineBounds(x1: number, y1: number, x2: number, y2: number): PdfRect {

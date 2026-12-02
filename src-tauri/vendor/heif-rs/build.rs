@@ -26,6 +26,7 @@ const STATIC_LIBS: &[&str] = &["heif", "x265", "de265"];
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=HEIF_BINARIES_DIR");
+    println!("cargo:rerun-if-env-changed=OFFPDF_HEIF_DYNAMIC");
 
     let binaries_dir = locate_binaries();
     let lib_dir = binaries_dir.join("lib");
@@ -139,6 +140,14 @@ fn emit_link_directives(lib_dir: &Path) {
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+
+    // The prebuilt Linux static archives require newer glibc/libstdc++ symbols
+    // than Debian 12 provides. AppImage builds opt into a libheif built on the
+    // same baseline; the macOS/Windows and default Linux paths stay unchanged.
+    if target_os == "linux" && env::var_os("OFFPDF_HEIF_DYNAMIC").is_some() {
+        println!("cargo:rustc-link-lib=dylib=heif");
+        return;
+    }
 
     // The MSVC Windows archive names its static libs `heif.lib`, `x265-static.lib` and
     // `libde265.lib`, so the link names differ from the `.a` archives used everywhere else.

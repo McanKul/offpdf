@@ -1,0 +1,124 @@
+name: Linux x64 AppImage Build
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/linux-release.yml
+      - scripts/build-linux-appimage.sh
+      - scripts/fetch-linux-smoke-heic.sh
+      - scripts/finalize-linux-appimage.sh
+      - scripts/linux-appimage/**
+      - scripts/linux-engine-launcher.sh
+      - scripts/local-linux-appimage.sh
+      - scripts/prepare-linux-x64.sh
+      - scripts/smoke-linux-appimage.sh
+      - src-tauri/src/pdf_engine/qpdf.rs
+      - src-tauri/src/pdf_engine/text_edit/engines.rs
+      - src-tauri/vendor/heif-rs/build.rs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-appimage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux-x64:
+    name: Build and verify Linux x64 AppImage
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build and smoke-test in Debian 12 x64 containers
+        run: ./scripts/local-linux-appimage.sh
+
+      - name: Preserve verified build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: offpdf-linux-x64-${{ github.sha }}
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.AppImage.sha256
+          if-no-files-found: error
+
+  stage-release:
+    name: Attach verified AppImage to draft release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: linux-x64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v6
+
+      - name: Download verified AppImage and checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: offpdf-linux-x64-${{ github.sha }}
+          path: release-artifacts
+
+      - name: Verify and attach to matching draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(jq -r '.version' package.json)"
+          tag="v${version}"
+          notes_path=".github/release-notes/${tag}.md"
+          artifact="release-artifacts/OffPDF_${version}_x86_64.AppImage"
+          checksum="${artifact}.sha256"
+          test -f "$notes_path"
+          test -f "$artifact"
+          test -f "$checksum"
+          test "$(find release-artifacts -maxdepth 1 -type f | wc -l)" -eq 2
+          (cd release-artifacts && sha256sum --check "$(basename "$checksum")")
+
+          release_exists=false
+          if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+            release_exists=true
+          fi
+          if [[ "$release_exists" == "false" ]]; then
+            if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f "ref=refs/tags/${tag}" \
+                -f "sha=${GITHUB_SHA}" >/dev/null
+            fi
+          fi
+
+          tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha')"
+          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "Refusing to attach a build from $GITHUB_SHA to $tag at $tag_sha." >&2
+            exit 1
+          fi
+
+          if [[ "$release_exists" == "true" ]]; then
+            is_draft="$(gh release view "$tag" --json isDraft --jq '.isDraft')"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "Refusing to modify published release $tag." >&2
+              exit 1
+            fi
+          else
+            gh release create "$tag" \
+              --verify-tag \
+              --draft \
+              --title "OffPDF ${tag}" \
+              --notes-file "$notes_path"
+          fi
+
+          for name in "$(basename "$artifact")" "$(basename "$checksum")"; do
+            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fqx "$name"; then
+              echo "Refusing to replace existing release asset $name." >&2
+              exit 1
+            fi
+          done
+
+          gh release upload "$tag" "$artifact" "$checksum"

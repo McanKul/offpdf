@@ -512,6 +512,12 @@ fn check_a5(
         olds.push(old);
     }
     let near = NearGlyphs::of(model, &olds, &edits, after_geom, dpi);
+    let image_regions: Vec<[f64; 4]> = page_in
+        .plan
+        .images
+        .iter()
+        .flat_map(|image| [image.old_bbox, image.new_bbox])
+        .collect();
     let report = check_independent(
         &before.0,
         &dst_words,
@@ -520,6 +526,7 @@ fn check_a5(
         after_geom,
         &edits,
         &near,
+        &image_regions,
         dpi,
     )
     .map_err(|(check, detail)| {

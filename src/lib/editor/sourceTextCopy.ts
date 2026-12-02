@@ -63,10 +63,19 @@ export const UI = {
   layer: {
     label: "Text lines on page {n}. Use the arrow keys to move between lines and Enter to edit.",
   },
+  image: {
+    layer: "Images on page {n}. Drag an image to move it, or focus one and press Alt with an arrow key.",
+    label: "Move image on page {n}",
+    hint: "Drag an image to move it. Alt with an arrow key nudges it 1 pt (Shift: 10 pt).",
+    moved: "Image moved by {dx}, {dy} pt.",
+    movedHome: "Image moved back to its original place.",
+    refused: "This image can't be moved: {body}",
+  },
   run: {
     editable: "Edit text: {text}",
     edited: "Edited text: {new}. Original: {old}",
     refusedDescribe: "Can't be changed: {short}",
+    moveHint: "Drag to move this line, or press Alt with an arrow key to nudge it.",
   },
   substituted: "This font isn't included in the PDF. Your PDF reader draws it with a similar font.",
   redactionConflict:
@@ -113,7 +122,12 @@ export const UI = {
   removal: "This line will be removed. Text after it stays where it is.",
   shownLarger: "Shown larger here than it will print.",
   blocked: "Fix or cancel this change first. Press Esc to cancel.",
-  announce: { applied: "Change applied. {width}", restored: "Original text restored." },
+  announce: {
+    applied: "Change applied. {width}",
+    restored: "Original text restored.",
+    moved: "Line moved by {dx} × {dy} points.",
+    movedHome: "Line moved back to its source position.",
+  },
   notVisible: "This change doesn't change how the page looks. Something may be drawn over this line.",
   bar: {
     label: "Text format",

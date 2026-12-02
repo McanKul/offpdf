@@ -99,7 +99,8 @@ not replaced. See [Edit text limitations](./docs/EDIT_TEXT.md).
 | --- | --- | --- |
 | Windows x64 | [Download from the latest release](https://github.com/McanKul/offpdf/releases/latest) | Available on GitHub Releases; currently unsigned while Authenticode signing is completed |
 | macOS 11+ · Apple Silicon | [Download from the latest release](https://github.com/McanKul/offpdf/releases/latest) | Signed and notarized |
-| Intel Mac / Linux | [Build from source](#development) | No published package yet |
+| Linux x64 | [Download v0.5.1 AppImage](https://github.com/McanKul/offpdf/releases/tag/v0.5.1) | Available from v0.5.1; verify the accompanying SHA-256 file |
+| Intel Mac | [Build from source](#development) | No published package yet |
 
 The Windows installer is large because it includes the local engines needed to
 keep its core workflows offline. The macOS build bundles qpdf, Poppler, and
@@ -112,6 +113,42 @@ All published binaries are available on the
 
 See the [code signing policy](./CODE_SIGNING_POLICY.md) for how official release
 artifacts are built, approved, and verified.
+
+### Linux x64 AppImage
+
+Once an AppImage appears on a matching GitHub release, download both
+`OffPDF_VERSION_x86_64.AppImage` and its `.sha256` file. From the download
+directory, verify the checksum, make the file executable, and run it:
+
+```bash
+sha256sum -c OffPDF_VERSION_x86_64.AppImage.sha256
+chmod +x OffPDF_VERSION_x86_64.AppImage
+./OffPDF_VERSION_x86_64.AppImage
+```
+
+Replace `VERSION` with the version in that release. The AppImage bundles
+qpdf (11 or newer), Poppler's `pdftoppm` and `pdftotext`, and their
+non-system shared libraries. Those engines cover core PDF operations,
+previews, and verified edits of existing text without a network connection.
+Tesseract OCR and LibreOffice are **not** bundled in the first Linux package:
+install `tesseract-ocr` and the language packs you need for OCR, and
+`libreoffice` for Office conversion and PDF/A. OffPDF never downloads them
+at runtime.
+
+The package is built on Debian 12 for Linux x86_64. Older distributions,
+including Ubuntu 22.04, may have an older glibc and are not yet verified.
+AppImages normally need FUSE 2; where FUSE is unavailable, use
+`./OffPDF_VERSION_x86_64.AppImage --appimage-extract-and-run` as a slower
+fallback. AppImage does not automatically register desktop file associations.
+
+To build and test the same path locally, run
+`./scripts/local-linux-appimage.sh`. It uses Docker's Linux x64 platform
+(emulation on an Apple Silicon Mac), runs the frontend checks and tests, and
+tests the AppImage without network access in a clean container with no
+system qpdf or Poppler. Native x64 builds run the full Rust test suite;
+emulated builds run focused PDF, existing-text editing, and HEIC tests because
+the full suite's time limits are unreliable under emulation. A real x64 Linux
+desktop check remains necessary before publishing.
 
 ## OffPDF on your phone
 
@@ -155,7 +192,7 @@ See [PRIVACY.md](./PRIVACY.md) for the plain-language privacy statement.
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 20+
 - Rust via `rustup`
 - [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/)
 - `qpdf` for core PDF operations

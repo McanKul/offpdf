@@ -117,6 +117,7 @@ fn hello_to_help(model: &PageModel) -> TextEditIn {
         original_text: "Hello".into(),
         text: "Help".into(),
         style: SourceTextStyleIn::default(),
+        move_by: None,
     }
 }
 
@@ -213,6 +214,7 @@ fn preview_process_peak_child() {
             &fp,
             0,
             &[edit],
+            &[],
         );
         (preview, model_bytes, t.cache.page_model_bytes(&source))
     });

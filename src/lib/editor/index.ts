@@ -30,6 +30,7 @@ export type {
   MarkupInkObject,
   RedactObject,
   SourceTextObject,
+  SourceImageObject,
   TextAlign,
   EditObject,
   EditDocument,
@@ -141,6 +142,10 @@ export {
   estimateDeltaPt,
   estimateCaretOffsets,
   normaliseStyle,
+  normaliseMove,
+  addMove,
+  textMove,
+  MOVE_EPSILON_PT,
   isNoOpEdit,
   blockingVerdict,
   blockingProblem,
@@ -154,6 +159,15 @@ export {
   textStampGeometry,
 } from "./sourceText";
 
+export type { SourceImageFields } from "./sourceImage";
+export {
+  movedImageRect,
+  makeSourceImageObject,
+  toImageEditIn,
+  imageEditsSignature,
+  previewSignature,
+} from "./sourceImage";
+
 export {
   remapEditDocument,
   planKeyRebind,
@@ -165,6 +179,15 @@ export type { KeyRebindPlan } from "./remapPages";
 
 export { stageJustify } from "./stageLayout";
 export { moveSelectedRects, selectedIdsOnPage } from "./moveSelection";
+export type { AlignCommand, AlignSelectionResult } from "./alignSelection";
+export {
+  ALIGN_COMMANDS,
+  ALIGN_LABELS,
+  alignSelectedObjects,
+  displayBounds,
+  displayDeltaToPdf,
+  isAlignableObject,
+} from "./alignSelection";
 export { shouldShowEditCanvas } from "./editVisibility";
 export type { EditCanvasVisibility } from "./editVisibility";
 export { clampPageIndex } from "./pageIndex";

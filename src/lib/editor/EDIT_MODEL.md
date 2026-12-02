@@ -13,6 +13,8 @@ invent a second coordinate system.
   shapes such as rectangles, ellipses, arrows, and polygons.
 - `sourceText`: a change to a line of existing text (Edit text). It is not an
   overlay; see [Source text edits](#source-text-edits-kind-sourcetext).
+- `sourceImage`: a move of an image already painted by a page (Edit PDF). It is
+  not an overlay; see [Source image edits](#source-image-edits-kind-sourceimage).
 
 ## What this module is not
 
@@ -95,6 +97,7 @@ name → value), not on the undo stamp stack.
 ## History rules
 
 - `ADD` / `UPDATE` / `DELETE` create undo steps.
+- `ALIGN` moves every movable selected object on the active page in one step.
 - `SELECT` / `CLEAR_SELECTION` do **not**.
 - Move/resize uses `BEGIN_GESTURE` → many `UPDATE`s → `END_GESTURE` so one drag
   undoes as a single step.
@@ -114,6 +117,39 @@ existing annot through and appends or removes only session `/NM` dicts. Draw
 `kind: "ink"` stays a content-stream stroke. Flatten is opt-in
 `qpdf --flatten-annotations=all` (default off).
 
+## Source image edits (`kind: "sourceImage"`)
+
+A `sourceImage` object records a move of one image already painted by a source
+page. It is not an overlay and it never rasterises the page: Save inserts
+`q 1 0 0 1 dx dy cm` before that occurrence's `Do` and `Q` after it, so the
+image's bytes and every other occurrence of the same XObject stay untouched.
+
+```ts
+{
+  id, kind: "sourceImage", pageIndex, rect,  // rect = the image box after the move
+  locked: true,
+  locator,                                   // v2 occurrence id from inspect_text_page
+  sourceFingerprint, sourcePageIndex,
+  move: { x, y }                             // user-space displacement from the source position
+}
+```
+
+Rules:
+
+- **One object per `(pageIndex, locator)`.** A move back to the source position
+  deletes it. Drag or **Alt+Arrow** (1 pt; **Shift+Alt+Arrow** 10 pt) commits one
+  undo step; the canvas shows the same preview as a text change.
+- **Locked.** Like `sourceText`, it is never selected as an overlay object,
+  copied, pasted, nudged or resized; moving happens only through the source
+  image layer.
+- **Refusals.** Inline images, images inside a Form XObject, complex clips,
+  masked images, non-axis-aligned (transformed) images, shared content streams
+  and a destination outside the visible page (CropBox and `/Rotate` included)
+  are refused with a reason and never become objects. A shared XObject is
+  allowed, because only this occurrence's content stream changes.
+- **Save.** The fingerprint is rechecked, the page is planned again and the new
+  occurrence is verified like a text edit; the original file is never modified.
+
 ## Source text edits (`kind: "sourceText"`)
 
 A `sourceText` object records a change to one line of text that is already in a
@@ -124,12 +160,13 @@ full verification design are in [`docs/EDIT_TEXT.md`](../../../docs/EDIT_TEXT.md
 ```ts
 {
   id, kind: "sourceText", pageIndex, rect,   // rect = the line's box after the change (verdict newRect)
-  locked: true,                              // never moved, resized, rotated, copied or pasted
+  locked: true,                              // overlay-locked: never moved, resized, rotated, copied or pasted as an object
   runId,                                     // the engine's line id on that source page
   sourceFingerprint,                         // content hash of the source file when the line was read
   sourcePageIndex,                           // 0-based page in the source file
   originalText, text,
-  style: { sizePt?, face?, fill?, letterSpacingPt? }   // only fields that differ from the original
+  style: { sizePt?, face?, fill?, letterSpacingPt? },  // only fields that differ from the original
+  move?: { x, y }                            // user-space displacement from the source position
 }
 ```
 
@@ -139,9 +176,18 @@ Rules:
   committing the original text with no style change deletes it (a no-op writes
   nothing). Commit, restore and inspector style changes are one undo step each.
 - **Locked.** `applyUpdate` accepts only `text` and `style`; it strips `rect`,
-  rotation, opacity, `locked`, `runId`, fingerprint and page fields. The objects
-  draw nothing in the SVG layer, are excluded from marquee, copy, paste,
-  duplicate and nudge, and are never added by `ADD_MANY`.
+  rotation, opacity, `locked`, `runId`, fingerprint, `move` and page fields. The
+  objects draw nothing in the SVG layer, are excluded from marquee, copy, paste,
+  duplicate and nudge, and are never added by `ADD_MANY`. A text line moves only
+  through the source-text engine, never as an overlay object.
+- **Moving a line.** Drag an editable line, or press **Alt+Arrow** (1 pt;
+  **Shift+Alt+Arrow** for 10 pt). The pointer delta is converted from screen
+  space to unrotated PDF user space, so it follows the page's `/Rotate` and
+  CropBox. The result is one `UPSERT_SOURCE_TEXT` with `move` set (one undo
+  step); returning to the source position removes the move. A move is ignored
+  while any inline editor is open (its draft is not committed yet) and only one
+  move preview runs at a time. `move` composes with `text` and `style` in the
+  same object, so editing and moving a line is one source edit.
 - **Fingerprint and source page.** Every object carries the source fingerprint
   and `sourcePageIndex`. Reordering pages remaps `pageIndex` and keeps both;
   removing a page drops its changes. If the file changes on disk, the fingerprint
@@ -155,6 +201,14 @@ Rules:
   preview is on screen (`canShowOriginal`: the page has changes and preview
   bytes). The bytes never leave the page surface and are never stored in the
   document.
+- **Move refusal and Save.** The planner keeps the moved ink box inside the
+  visible page (CropBox and `/Rotate` included) and a rectangular clip; a move
+  off the page is `TEXT_OUTSIDE_VISIBLE_AREA`, and a line with a non-rectangular
+  clip is refused (`TEXT_EDIT_REFUSED` + `CLIPPED`). Shared content, Form XObject
+  text, Type3 and unsupported lines are never moved. Save emits the moved `Tm`
+  before the line's show operator, restores the source line matrix after it, and
+  runs the same Phase A checks as any text edit; the source fingerprint is
+  rechecked first.
 - **Save.** `toExportDocument` sends the objects to `edit_pdf_overlays`
   unchanged; Rust ignores `id` and `locked`. Save re-reads each edited source
   (never the editor's cache), checks the fingerprint, plans every change again
@@ -292,6 +346,31 @@ for Edit text (`fixtures/source-edit/` does not grow).
 - Run `OFFPDF_REQUIRE_ENGINES=1 cargo test --lib -j 6 text_edit` and check that
   `cargo test --lib -j 6 -- --nocapture 2>&1 | grep -c 'skip:'` prints 0.
 
+## Alignment
+
+The toolbar offers six commands — left, horizontal center, right, top, vertical
+center, bottom — with an accessible label on each control. They are disabled
+unless a movable object is selected on the visible page.
+
+- **Multi-selection** aligns every movable selected object to the selection
+  bounds. Objects with different sizes keep their size; only their position
+  changes.
+- **One object** aligns to the visible page box (CropBox ∩ MediaBox), which is
+  why the command still does something useful for a single selection.
+- Bounds are mapped through `/Rotate` and the visible box first, so left/top
+  mean what the user sees on a 0/90/180/270-degree page. The resulting
+  translation is mapped back to unrotated PDF space, so CropBox offsets never
+  leak into storage.
+- An object's own rotation is included in its displayed bounds, so aligning a
+  rotated shape to an edge does not clip its visible corner.
+- A translation is clamped on the aligned axis so the object stays inside the
+  visible page. An object wider (or taller) than the page sits at the page
+  origin on that axis.
+- Locked objects (including `sourceText`), and objects on other pages, are
+  unchanged. The selection itself is unchanged.
+- One command is one `ALIGN` action: one undo step, one redo step. A command
+  that changes nothing creates no history entry.
+
 ## How export consumes this
 
 1. Read `EditDocument.objects` for the chosen pages.
@@ -318,7 +397,9 @@ The canvas exposes the active page's object list so selection and deletion work
 without pointer-only interaction. Selection-driven actions never affect hidden
 pages. Keyboard: Delete/Backspace, Escape, undo/redo chords, arrow nudge. Hand
 tool (H) and hold-Space pan the zoomed page; trackpad scroll on the stage still
-works. The editor opens on the **Select** tool.
+works. The editor opens on the **Select** tool. The six alignment commands sit
+in a toolbar group labelled "Align selected objects"; each button has its own
+accessible label.
 
 ### Edit text keyboard contract
 
@@ -334,6 +415,8 @@ the reason dialog.
 | | Home / End | first / last text block on the page |
 | | Page Up / Page Down | 10 lines back / forward |
 | | Enter, F2 or Space | edit the line with all text selected, or open the reason dialog for a refused line |
+| | Alt+Arrow | nudge an editable line by 1 pt (Shift+Alt+Arrow: 10 pt) in screen space; one undo step per press; `aria-keyshortcuts` lists it |
+| | Drag an editable line | move it on the page; one undo step per release; a click without a drag still edits it |
 | | Delete / Backspace | restore the original of a changed line (one undo step) |
 | | Esc | leave the layer |
 | | ⌘/Ctrl+Z, ⌘/Ctrl+Shift+Z, ⌘/Ctrl+Y | undo / redo (existing handler) |

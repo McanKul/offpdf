@@ -4,6 +4,27 @@ All notable project changes should be documented here.
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-03
+
+### Added
+
+- Edit PDF can move an image already painted by a page without rasterising it or changing its bytes: a translation is inserted before that occurrence's `Do` and a `Q` after it, so the source image and its other occurrences stay untouched. Inline images, images inside reusable blocks, masked or transformed images, complex clips, shared content streams and moves off the visible page are refused with a reason. See [docs/EDIT_TEXT.md](docs/EDIT_TEXT.md).
+- Supported existing text lines can be moved on the same page. Selected Edit PDF objects can be aligned, with rotated objects aligned by their visible bounds.
+- Linux x64 AppImage packaging includes verified, bundled qpdf and Poppler engines and a SHA-256 checksum. Tesseract OCR and LibreOffice remain optional system dependencies on Linux.
+
+### Changed
+
+- OCR remembers the last selected installed languages offline.
+
+### Contributors
+
+- Thank you to @1novas, @Aaqibhafeezkhan, and @RafaelaTieri for contributing to this release.
+
+### Known issues
+
+- Some real-device HEIC/HEIF files may still crash on Windows; investigation continues in issue #14.
+
+
 ## 0.5.0 - 2026-10-25
 
 ### Added

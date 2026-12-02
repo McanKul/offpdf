@@ -12,10 +12,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { Alert } from "@/components/ui/Alert";
 import { Spinner } from "@/components/ui/Spinner";
-import { fontsByKey, makeMapping, pdfRectToViewport, textStampGeometry, type EditObject, type SourceTextObject } from "@/lib/editor";
+import {
+  addMove,
+  fontsByKey,
+  makeMapping,
+  makeSourceTextObject,
+  pdfRectToViewport,
+  previewSignature,
+  problemMessage,
+  textMove,
+  textStampGeometry,
+  toTextEditIn,
+  type EditObject,
+  type SourceImageObject,
+  type SourceTextObject,
+} from "@/lib/editor";
 import type { TextStamp } from "@/lib/editor/sourceText";
-import { UI, fileBanner, fillCopy, reasonCopy } from "@/lib/editor/sourceTextCopy";
-import type { AppError, TextFont, TextRun } from "@/lib/types";
+import { PROBLEM_COPY, UI, fileBanner, fillCopy, problemCopy, reasonCopy } from "@/lib/editor/sourceTextCopy";
+import { toAppError, type AppError, type TextEditIn, type TextFont, type TextRun } from "@/lib/types";
 import type { TextSourceState, TextSources } from "@/features/edit-pdf/useTextSources";
 import type { PageLayout } from "../PageSurface";
 import type { EditSession } from "../useEditSession";
@@ -26,6 +40,7 @@ import { usePageText, type PageTextState } from "./usePageText";
 import { useTextPreview, type TextPreviewController } from "./useTextPreview";
 
 const NO_CHANGES: SourceTextObject[] = [];
+const NO_IMAGES: SourceImageObject[] = [];
 const FILE_FAULTS = new Set(["STALE", "PDF_NEEDS_REPAIR"]);
 
 /** Lets the canvas finish (or keep) an open line edit before a page or tool change. */
@@ -71,6 +86,8 @@ export interface SourceTextPage {
   fonts: Map<string, TextFont>;
   /** This page's text changes. */
   objects: SourceTextObject[];
+  /** This page's image moves. */
+  images: SourceImageObject[];
   /** Changes were made on a version of the file that is gone. */
   staleFingerprint: string | null;
   preview: TextPreviewController;
@@ -89,14 +106,19 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
     () => args.objects.filter((o): o is SourceTextObject => o.kind === "sourceText" && o.pageIndex === pageIndex),
     [args.objects, pageIndex],
   );
+  const images = useMemo(
+    () => args.objects.filter((o): o is SourceImageObject => o.kind === "sourceImage" && o.pageIndex === pageIndex),
+    [args.objects, pageIndex],
+  );
   const source = sources.sources[path] ?? null;
   const info = source?.status === "ready" ? source.info : null;
-  const wanted = active || objects.length > 0;
+  const wanted = active || objects.length > 0 || images.length > 0;
   useEffect(() => {
     if (wanted) void ensure(path);
   }, [wanted, path, ensure]);
 
-  const mismatch = info ? objects.find((o) => o.sourceFingerprint !== info.fingerprint) : undefined;
+  const changes = useMemo(() => [...objects, ...images], [objects, images]);
+  const mismatch = info ? changes.find((o) => o.sourceFingerprint !== info.fingerprint) : undefined;
   const staleFingerprint = source?.stale ? (info?.fingerprint ?? null) : (mismatch?.sourceFingerprint ?? null);
   const fingerprint = info && !source?.stale && !mismatch ? info.fingerprint : null;
   const pageText = usePageText({
@@ -106,7 +128,13 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
     enabled: wanted,
     pageCount: info?.pageCount ?? null,
   });
-  const preview = useTextPreview({ path, fingerprint, sourcePageIndex, objects: fingerprint ? objects : NO_CHANGES });
+  const preview = useTextPreview({
+    path,
+    fingerprint,
+    sourcePageIndex,
+    objects: fingerprint ? objects : NO_CHANGES,
+    images: fingerprint ? images : NO_IMAGES,
+  });
 
   const reportFault = useCallback(
     (error: AppError) => {
@@ -122,7 +150,11 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
 
   // A file that changed on disk with no text changes left on it is simply read again.
   const changesOnStale = staleFingerprint
-    ? args.objects.some((o) => o.kind === "sourceText" && o.sourceFingerprint === staleFingerprint)
+    ? args.objects.some(
+        (o) =>
+          (o.kind === "sourceText" || o.kind === "sourceImage") &&
+          o.sourceFingerprint === staleFingerprint,
+      )
     : false;
   const stale = !!source?.stale;
   useEffect(() => {
@@ -143,9 +175,10 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
     pageText,
     fonts,
     objects,
+    images,
     staleFingerprint,
     preview,
-    canShowOriginal: objects.length > 0 && preview.bytes !== null,
+    canShowOriginal: (objects.length > 0 || images.length > 0) && preview.bytes !== null,
     problem,
     reportFault,
   };
@@ -173,7 +206,7 @@ export function SourceTextBanners({
   const loading = source?.status === "loading" || pageText.status === "loading";
   return (
     <div className="st-banners">
-      {stale && (page.active || page.objects.length > 0) && (
+      {stale && (page.active || page.objects.length > 0 || page.images.length > 0) && (
         <Alert variant="warning">
           {fillCopy(UI.banner.stale, { name: page.fileName })}{" "}
           <button
@@ -190,7 +223,7 @@ export function SourceTextBanners({
           </button>
         </Alert>
       )}
-      {page.problem && (page.active || page.objects.length > 0) && (
+      {page.problem && (page.active || page.objects.length > 0 || page.images.length > 0) && (
         <Alert variant="warning" title={page.problem.title}>
           {errorText(page.problem)}
         </Alert>
@@ -225,7 +258,7 @@ export function SourceTextBanners({
 
 /** Top-right of the page while it has text changes (§D.7). */
 export function PreviewStatusChip({ page, showOriginal }: { page: SourceTextPage; showOriginal: boolean }) {
-  if (page.objects.length === 0 || !page.fingerprint) return null;
+  if ((page.objects.length === 0 && page.images.length === 0) || !page.fingerprint) return null;
   const status = page.preview.status;
   const label = showOriginal
     ? UI.status.showingOriginal
@@ -273,6 +306,8 @@ export function SourceTextMode(props: SourceTextModeProps) {
   const tryDone = useRef<TryDone | null>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
+  /** One move preview at a time: a drag release or a nudge, never a queue. */
+  const moving = useRef(false);
   const handled = useRef<TextRequest | null>(null); // by identity: the canvas restarts its tick after clearing
 
   const announce = (sentence: string) => setSaid((s) => ({ text: sentence, n: s.n + 1 }));
@@ -307,6 +342,76 @@ export function SourceTextMode(props: SourceTextModeProps) {
     if (editingRef.current && !(await finishEditing())) return;
     setPopoverId(run.id);
     focusRun(run.id, false);
+  };
+
+  /**
+   * Move one line by a user-space delta: preview the whole page with the new
+   * position, then commit exactly one UPSERT (one undo step) only when the same
+   * plan/qpdf/checks as Save accept it. A refused move leaves the page as it was
+   * and says why.
+   */
+  const moveLine = async (run: TextRun, delta: { x: number; y: number }) => {
+    const fingerprint = page.fingerprint;
+    if (!fingerprint || page.duplicate || moving.current) return;
+    // A move is planned with every other committed change on the page. While the inline editor is
+    // open its draft is not committed yet, so moving now could plan against a stale set.
+    if (editingRef.current) return;
+    const existing = page.objects.find((o) => o.runId === run.id) ?? null;
+    const text = existing?.text ?? run.text;
+    const style = existing?.style ?? {};
+    const move = textMove(text, addMove(existing?.move, delta)) ?? { x: 0, y: 0 };
+    const moved = move.x !== 0 || move.y !== 0;
+    const candidate: TextEditIn = {
+      runId: run.id,
+      originalText: run.text,
+      text,
+      style,
+      ...(moved ? { move } : {}),
+    };
+    moving.current = true;
+    try {
+      const preview = await page.preview.request([
+        ...page.objects.filter((o) => o.runId !== run.id).map(toTextEditIn),
+        candidate,
+      ]);
+      const verdict = preview.verdicts.find((v) => v.runId === run.id);
+      if (!verdict?.ok || preview.pageProblem) {
+        announce(
+          verdict && !verdict.ok
+            ? problemMessage(verdict, run, page.fonts, page.fileName)
+            : preview.pageProblem
+              ? problemCopy(preview.pageProblem.code, [], { name: page.fileName })
+              : PROBLEM_COPY.EDIT_VERIFY_FAILED,
+        );
+        return;
+      }
+      const fields = {
+        runId: run.id,
+        sourceFingerprint: fingerprint,
+        sourcePageIndex: page.sourcePageIndex,
+        originalText: run.text,
+        text,
+        style,
+        ...(moved ? { move } : {}),
+      };
+      const committed = makeSourceTextObject(existing?.id ?? run.id, page.pageIndex, verdict.newRect ?? run.rect, fields);
+      page.preview.seed(
+        previewSignature([...page.objects.filter((o) => o.runId !== run.id), committed], page.images),
+        preview,
+      );
+      session.setSourceText({ ...fields, pageIndex: page.pageIndex, run, rect: verdict.newRect, move });
+      announce(
+        moved
+          ? fillCopy(UI.announce.moved, { dx: delta.x.toFixed(1), dy: delta.y.toFixed(1) })
+          : UI.announce.movedHome,
+      );
+    } catch (e) {
+      const err = toAppError(e);
+      if (FILE_FAULTS.has(err.code)) page.reportFault(err);
+      else announce(errorText(err));
+    } finally {
+      moving.current = false;
+    }
   };
 
   useEffect(() => {
@@ -348,6 +453,7 @@ export function SourceTextMode(props: SourceTextModeProps) {
           session.revertSourceText(obj.id);
           announce(UI.announce.restored);
         }}
+        onMove={moveLine}
         onLeave={onLeave}
       />
       {editRun && page.fingerprint && editing && (
