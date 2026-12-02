@@ -114,6 +114,7 @@ pub struct ImagePlan {
     pub new_ctm: [f64; 6],
     /// The `cm` operands: the page-space delta expressed in the image's CTM units.
     pub translate: [f64; 2],
+    pub old_bbox: [f64; 4],
     pub new_bbox: [f64; 4],
 }
 

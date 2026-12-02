@@ -299,6 +299,18 @@ pub(crate) fn plan_image(
             None,
         );
     }
+    if let ClipState::Rect(clip) = &paint.state.clip {
+        if !contains(*clip, new_bbox, CLIP_CONTAIN_TOL_PT) {
+            return (
+                refused_reason(
+                    &locator,
+                    TextReason::Clipped,
+                    "the image would move outside its clipping area",
+                ),
+                None,
+            );
+        }
+    }
     let plan = ImagePlan {
         locator: locator.clone(),
         span: parsed.span,
@@ -308,6 +320,7 @@ pub(crate) fn plan_image(
         old_ctm,
         new_ctm,
         translate,
+        old_bbox,
         new_bbox,
     };
     if same_box(old_bbox, plan.new_bbox) && old_ctm == new_ctm {
@@ -476,6 +489,20 @@ mod tests {
         let p = out.verdicts[0].problem.as_ref().expect("refused");
         assert_eq!(p.code, EditProblemCode::TextOutsideVisibleArea);
         assert!(out.plan.is_none());
+    }
+
+    #[test]
+    fn refuses_a_move_outside_the_existing_rectangular_clip() {
+        let content = b"q 0 0 100 792 re W n 40 0 0 40 50 400 cm /Im0 Do Q";
+        let c = ctx(page_with_image(content, false));
+        let m = model(&c, 0);
+        let span = span_of(&m, false);
+        let inside = plan(&c, &m, span.clone(), 5.0, 0.0);
+        assert!(inside.verdicts[0].problem.is_none(), "{:?}", inside.verdicts);
+        let outside = plan(&c, &m, span, 30.0, 0.0);
+        let p = outside.verdicts[0].problem.as_ref().expect("clipped move refused");
+        assert_eq!(p.reason, Some(TextReason::Clipped));
+        assert!(outside.plan.is_none());
     }
 
     #[test]

@@ -101,7 +101,7 @@ fn kept_glyphs_under_the_masks_are_checked_outside_the_edited_glyphs_own_boxes()
         dst
     };
     let three = changed(&[113, 114, 115]);
-    let e = check_pixels(&src, &three, &geom, &edits, &near, DPI).expect_err("follower changed");
+    let e = check_pixels(&src, &three, &geom, &edits, &near, &[], DPI).expect_err("follower changed");
     assert_eq!(e.0, "render");
     assert!(
         e.1.contains("a glyph no edit changes changed, pixels=3"),
@@ -109,14 +109,14 @@ fn kept_glyphs_under_the_masks_are_checked_outside_the_edited_glyphs_own_boxes()
         e.1
     );
     assert!(
-        check_pixels(&src, &three, &geom, &edits, &none(), DPI).is_ok(),
+        check_pixels(&src, &three, &geom, &edits, &none(), &[], DPI).is_ok(),
         "without our model the follower lies under the masks"
     );
     let within = changed(&[113, 114]);
-    assert!(check_pixels(&src, &within, &geom, &edits, &near, DPI).is_ok());
+    assert!(check_pixels(&src, &within, &geom, &edits, &near, &[], DPI).is_ok());
     let own = changed(&[108, 109, 110]);
     assert!(
-        check_pixels(&src, &own, &geom, &edits, &near, DPI).is_ok(),
+        check_pixels(&src, &own, &geom, &edits, &near, &[], DPI).is_ok(),
         "the edited glyph's own box and its one-pixel pad are the edit's"
     );
 }
@@ -134,16 +134,16 @@ fn pixel_check_counts_each_outside_pixel_once_and_marks_each_edit() {
     let mut dst = white();
     // One changed pixel inside A ∩ B: both are visible, nothing is outside.
     ink(&mut dst, 107, 705);
-    let visible = check_pixels(&src, &dst, &geom, &edits, &none(), DPI).expect("inside the masks");
+    let visible = check_pixels(&src, &dst, &geom, &edits, &none(), &[], DPI).expect("inside the masks");
     assert_eq!(visible, vec![true, true, false], "A and B visible, C not");
     // RENDER_OUTSIDE_PIXELS_MAX changed pixels outside every mask still pass …
     for k in 0..RENDER_OUTSIDE_PIXELS_MAX as u32 {
         ink(&mut dst, 300 + k, 400);
     }
-    assert!(check_pixels(&src, &dst, &geom, &edits, &none(), DPI).is_ok());
+    assert!(check_pixels(&src, &dst, &geom, &edits, &none(), &[], DPI).is_ok());
     // … one more fails, counted once although the masks overlap elsewhere.
     ink(&mut dst, 300, 390);
-    let e = check_pixels(&src, &dst, &geom, &edits, &none(), DPI).expect_err("one too many");
+    let e = check_pixels(&src, &dst, &geom, &edits, &none(), &[], DPI).expect_err("one too many");
     assert_eq!(
         e,
         (
@@ -158,9 +158,29 @@ fn pixel_check_counts_each_outside_pixel_once_and_marks_each_edit() {
         rgb: vec![255; 300],
     };
     assert_eq!(
-        check_pixels(&src, &small, &geom, &edits, &none(), DPI).map_err(|e| e.0),
+        check_pixels(&src, &small, &geom, &edits, &none(), &[], DPI).map_err(|e| e.0),
         Err("render")
     );
+}
+
+#[test]
+fn image_move_allows_only_changes_in_the_old_and_new_bounds() {
+    let (_, geom) = template();
+    let src = white();
+    let mut dst = white();
+    let regions = [[100.0, 100.0, 120.0, 120.0], [200.0, 100.0, 220.0, 120.0]];
+    for x in 100..110 {
+        ink(&mut dst, x, 110);
+        ink(&mut dst, x + 100, 110);
+    }
+    assert!(check_pixels(&src, &dst, &geom, &[], &none(), &regions, DPI).is_ok());
+    for x in 300..309 {
+        ink(&mut dst, x, 110);
+    }
+    let err = check_pixels(&src, &dst, &geom, &[], &none(), &regions, DPI)
+        .expect_err("unrelated changes still fail");
+    assert_eq!(err.0, "render");
+    assert_eq!(err.1, "pixels=9");
 }
 
 #[test]
@@ -194,7 +214,7 @@ fn pixel_check_stays_linear_with_many_edits_and_dense_changes() {
     }
     let started = thread_cpu();
     let visible =
-        check_pixels(&src, &dst, &geom, &edits, &none(), DPI).expect("every change is masked");
+        check_pixels(&src, &dst, &geom, &edits, &none(), &[], DPI).expect("every change is masked");
     let spent = thread_cpu().saturating_sub(started);
     assert!(visible.iter().all(|v| *v), "every edit changed pixels");
     assert!(
@@ -245,7 +265,7 @@ fn word_matching_stays_linear_in_the_word_count() {
     let (src, mut dst) = grid_words(200_000);
     dst[1..].reverse();
     let started = thread_cpu();
-    let r = check_independent(&src, &dst, &raster, &raster, &geom, &edits, &none(), DPI);
+    let r = check_independent(&src, &dst, &raster, &raster, &geom, &edits, &none(), &[], DPI);
     let spent = thread_cpu().saturating_sub(started);
     assert!(r.is_ok(), "the same words in another order match: {r:?}");
     assert!(
@@ -255,7 +275,7 @@ fn word_matching_stays_linear_in_the_word_count() {
     // A moved word is still found, wherever it is in the list.
     let (src, mut dst) = grid_words(1_000);
     dst[500].x0 += 0.06;
-    let r = check_independent(&src, &dst, &raster, &raster, &geom, &edits, &none(), DPI);
+    let r = check_independent(&src, &dst, &raster, &raster, &geom, &edits, &none(), &[], DPI);
     assert!(
         matches!(&r, Err(("words", d)) if d.contains("moved or changed")),
         "{r:?}"
@@ -278,7 +298,7 @@ fn word_matching_stays_linear_in_the_word_count() {
     dst[0].text = "Help".into();
     dst[1..].reverse();
     let started = thread_cpu();
-    let r = check_independent(&src, &dst, &raster, &raster, &geom, &edits, &none(), DPI);
+    let r = check_independent(&src, &dst, &raster, &raster, &geom, &edits, &none(), &[], DPI);
     let spent = thread_cpu().saturating_sub(started);
     assert!(
         matches!(&r, Err(("words", d)) if d.contains("too many overlapping words")),
