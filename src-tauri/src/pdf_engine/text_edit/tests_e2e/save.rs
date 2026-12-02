@@ -143,7 +143,7 @@ fn e2e_08_two_files_partial_ranges_and_one_file_in_two_groups() {
         assert_eq!(e.code, "TEXT_EDIT_DUPLICATE_PAGE", "{e}");
         assert_eq!(
             e.message,
-            "Page 1 of \u{201c}a.pdf\u{201d} is in the list more than once and has a text change."
+            "Page 1 of \u{201c}a.pdf\u{201d} is in the list more than once and has a text or image change."
         );
     }
 }
