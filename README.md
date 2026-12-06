@@ -99,7 +99,7 @@ not replaced. See [Edit text limitations](./docs/EDIT_TEXT.md).
 | --- | --- | --- |
 | Windows x64 | [Download from the latest release](https://github.com/McanKul/offpdf/releases/latest) | Available on GitHub Releases; currently unsigned while Authenticode signing is completed |
 | macOS 11+ · Apple Silicon | [Download from the latest release](https://github.com/McanKul/offpdf/releases/latest) | Signed and notarized |
-| Linux x64 | [Build from source](#development) | AppImage release path is being verified; no published package yet |
+| Linux x64 | [Download v0.5.1 AppImage](https://github.com/McanKul/offpdf/releases/tag/v0.5.1) | Available from v0.5.1; verify the accompanying SHA-256 file |
 | Intel Mac | [Build from source](#development) | No published package yet |
 
 The Windows installer is large because it includes the local engines needed to
