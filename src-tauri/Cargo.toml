@@ -43,9 +43,9 @@ image = { version = "0.25", default-features = false, features = [
     "webp",
     "tiff",
 ] }
-# Decode iPhone/iPad HEIC and HEIF photos. libheif is built and linked into the
-# app so users do not need to install a system codec or upload their photos.
-heif-rs = { path = "vendor/heif-rs" }
+# Decode iPhone/iPad HEIC and HEIF photos in pure Rust (no libheif C/C++ FFI or
+# system codecs required).
+heifer = { version = "1.2.0", features = ["image"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
