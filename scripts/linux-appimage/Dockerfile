@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ca-certificates clang cmake curl file git libayatana-appindicator3-dev \
     libclang-dev libfuse2 libgtk-3-dev librsvg2-dev libssl-dev \
-    libwebkit2gtk-4.1-dev libx265-dev ninja-build nodejs npm patchelf pkg-config poppler-data \
+    libwebkit2gtk-4.1-dev ninja-build nodejs npm patchelf pkg-config poppler-data \
     poppler-utils qpdf wget \
   && rm -rf /var/lib/apt/lists/*
 
@@ -18,17 +18,8 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 
-COPY build-heif.sh /tmp/offpdf-build-heif.sh
-RUN bash /tmp/offpdf-build-heif.sh
-COPY build-heif-decoder-only.sh /tmp/offpdf-build-heif-decoder-only.sh
-RUN bash /tmp/offpdf-build-heif-decoder-only.sh
 RUN apt-get update && apt-get install -y --no-install-recommends xdg-utils \
   && rm -rf /var/lib/apt/lists/*
-
-ENV HEIF_BINARIES_DIR=/opt/offpdf-heif
-ENV OFFPDF_HEIF_DYNAMIC=1
-ENV LD_LIBRARY_PATH=/opt/offpdf-heif/lib
-ENV OFFPDF_HEIF_TEST_LIBDIR=/opt/offpdf-heif-test/lib
 
 WORKDIR /work
 
