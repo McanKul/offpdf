@@ -47,9 +47,6 @@ test_log="$(mktemp -t offpdf-linux-rust-tests.XXXXXX)"
 bundle_log="$(mktemp -t offpdf-linux-bundle.XXXXXX)"
 trap 'rm -f -- "$test_log" "$bundle_log"' EXIT
 test_library_path="${LD_LIBRARY_PATH:-}"
-if [[ -n "${OFFPDF_HEIF_TEST_LIBDIR:-}" ]]; then
-  test_library_path="${OFFPDF_HEIF_TEST_LIBDIR}${test_library_path:+:$test_library_path}"
-fi
 if [[ -n "$test_library_path" ]]; then
   test_env=(env "LD_LIBRARY_PATH=$test_library_path")
 else
