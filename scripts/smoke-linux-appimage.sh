@@ -71,13 +71,14 @@ if [[ -L "$appdir/.DirIcon" && "$(readlink "$appdir/.DirIcon")" == /* ]]; then
   fail "packaged AppImage icon points to the build machine"
 fi
 
-for library in libheif libde265; do
-  if ! find "$appdir/usr/lib" \( -type f -o -type l \) -name "$library.so*" -print -quit | grep -q .; then
-    fail "packaged $library shared library is missing"
+# HEIC/HEIF is decoded in Rust (heifer, #14): no C HEIF/HEVC library may be bundled or linked.
+for library in libheif libde265 libx265; do
+  if find "$appdir/usr/lib" \( -type f -o -type l \) -name "$library.so*" -print -quit | grep -q .; then
+    fail "packaged AppImage still bundles $library"
   fi
 done
-if find "$appdir/usr/lib" \( -type f -o -type l \) -name 'libx265.so*' -print -quit | grep -q .; then
-  fail 'test-only x265 encoder leaked into the AppImage'
+if ldd "$appdir/usr/bin/offpdf" 2>/dev/null | grep -Eq 'lib(heif|de265|x265)[.]so'; then
+  fail "packaged OffPDF executable still links a C HEIF/HEVC library"
 fi
 
 mapfile -t qpdf_paths < <(find "$appdir/usr/lib" -type f -path '*/binaries/qpdf' -print)
