@@ -17,6 +17,70 @@ use crate::pdf_engine::text_edit::structure::PageStruct;
 use crate::pdf_engine::text_edit::walker::show::width_unknown;
 use crate::pdf_engine::text_edit::walker::{PageWalk, ShowRecord};
 
+/// A narrow exception for moving, never rewriting, an inline ligature.
+/// Require one glyph and exactly its own literal reading copy. A dictionary
+/// reference, structure-tree label, alternate expansion or shared scope fails.
+pub(super) fn matching_ligature(
+    rec: &ShowRecord,
+    ops: &[crate::pdf_engine::text_edit::lexer::Op],
+) -> bool {
+    use crate::pdf_engine::text_edit::lexer::{Operand, Operator as O};
+    let [glyph] = rec.glyphs.as_slice() else {
+        return false;
+    };
+    let Some(text) = glyph.text.as_deref() else {
+        return false;
+    };
+    if !(2..=3).contains(&text.len())
+        || !text.bytes().all(|c| c.is_ascii_alphabetic())
+        || rec.before.marked.iter().filter(|m| m.actual_text).count() != 1
+    {
+        return false;
+    }
+    let Some(span) = &rec.span else { return false };
+    let Ok(i) = ops.binary_search_by_key(&span.start, |op| op.span.start) else {
+        return false;
+    };
+    if !ops
+        .get(i)
+        .is_some_and(|op| matches!(op.operator, O::Tj | O::TJ))
+    {
+        return false;
+    }
+    // A previous translation wraps the same show with a Tm and a Tm +
+    // empty pen-restoring TJ. Accept those, never a second painted show.
+    let (mut start, mut end) = (i, i + 1);
+    while let Some([before, after, restore]) = start
+        .checked_sub(1)
+        .and_then(|n| Some([ops.get(n)?, ops.get(end)?, ops.get(end + 1)?]))
+    {
+        if before.operator != O::Tm || after.operator != O::Tm || restore.operator != O::TJ {
+            break;
+        }
+        let [Operand::Array { items, .. }] = restore.operands.as_slice() else {
+            return false;
+        };
+        if !matches!(items.as_slice(), [Operand::Str { bytes, .. }, Operand::Number { .. }] if bytes.is_empty())
+        {
+            return false;
+        }
+        start -= 1;
+        end += 2;
+    }
+    let Some(begin) = start.checked_sub(1).and_then(|n| ops.get(n)) else {
+        return false;
+    };
+    if begin.operator != O::BDC || !ops.get(end).is_some_and(|op| op.operator == O::EMC) {
+        return false;
+    }
+    let [tag, Operand::Dict { entries, .. }] = begin.operands.as_slice() else {
+        return false;
+    };
+    tag.as_name() == Some(b"Span")
+        && matches!(entries.as_slice(), [(key, value)] if key == b"ActualText"
+            && value.as_str_bytes() == Some(text.as_bytes()))
+}
+
 /// Per-page inputs shared by every record's checks.
 pub(crate) struct ReasonCtx<'a> {
     ctx: &'a SnapshotContext,
@@ -87,8 +151,11 @@ impl<'a> ReasonCtx<'a> {
         }
         match classify_orientation(&mul(&rec.text_to_user, &self.rotation)) {
             Orientation::Upright => {}
+            // The editor tracks the actual baseline direction and advances
+            // along it. Negative Tf/Tz are not a supported way to turn type.
+            Orientation::Turned if rec.before.text.tfs > 0. && rec.before.text.th > 0. => {}
             Orientation::ZeroSize => out.push(R::ZeroSize),
-            Orientation::Rotated => out.push(R::RotatedText),
+            Orientation::Turned | Orientation::Rotated => out.push(R::RotatedText),
             Orientation::Mirrored => out.push(R::MirroredText),
             Orientation::Skewed => out.push(R::SkewedText),
         }

@@ -9,7 +9,7 @@
  * - `SourceTextMode` (on the page, tool = Edit text): the line layer, the
  *   inline editor and the reason popover, plus the live announcements.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { Alert } from "@/components/ui/Alert";
 import { Spinner } from "@/components/ui/Spinner";
 import {
@@ -24,10 +24,13 @@ import {
   textStampGeometry,
   toTextEditIn,
   type EditObject,
+  type Point,
   type SourceImageObject,
   type SourceTextObject,
 } from "@/lib/editor";
 import type { TextStamp } from "@/lib/editor/sourceText";
+import { isTurnedLine } from "@/lib/editor/sourceTurn";
+import { sourceBlocks } from "@/lib/editor/sourceBlocks";
 import { PROBLEM_COPY, UI, fileBanner, fillCopy, problemCopy, reasonCopy } from "@/lib/editor/sourceTextCopy";
 import { toAppError, type AppError, type TextEditIn, type TextFont, type TextRun } from "@/lib/types";
 import type { TextSourceState, TextSources } from "@/features/edit-pdf/useTextSources";
@@ -68,6 +71,8 @@ export interface SourceTextPageArgs {
   sources: TextSources;
   /** The Edit text tool is active. */
   active: boolean;
+  /** Select needs the same source model, without the single-line tool's banners. */
+  inspect?: boolean;
   /** The same source page is listed more than once. */
   duplicate: boolean;
 }
@@ -88,8 +93,10 @@ export interface SourceTextPage {
   objects: SourceTextObject[];
   /** This page's image moves. */
   images: SourceImageObject[];
+  paint?: import("@/lib/editor").SourcePaintObject;
   /** Changes were made on a version of the file that is gone. */
   staleFingerprint: string | null;
+  hasLayerSlots?: boolean;
   preview: TextPreviewController;
   /** A real preview of this page's text changes is on screen, so Show original has something to compare. */
   canShowOriginal: boolean;
@@ -110,14 +117,18 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
     () => args.objects.filter((o): o is SourceImageObject => o.kind === "sourceImage" && o.pageIndex === pageIndex),
     [args.objects, pageIndex],
   );
+  const paint = useMemo(() => args.objects.find((o): o is import("@/lib/editor").SourcePaintObject =>
+    o.kind === "sourcePaint" && o.pageIndex === pageIndex), [args.objects, pageIndex]);
   const source = sources.sources[path] ?? null;
   const info = source?.status === "ready" ? source.info : null;
-  const wanted = active || objects.length > 0 || images.length > 0;
+  const slots = useMemo(() => args.objects.flatMap((o) =>
+    o.pageIndex === pageIndex && o.layerSlot ? [o.layerSlot] : []), [args.objects, pageIndex]);
+  const wanted = !!slots.length || active || !!args.inspect || objects.length > 0 || images.length > 0 || !!paint;
   useEffect(() => {
     if (wanted) void ensure(path);
   }, [wanted, path, ensure]);
 
-  const changes = useMemo(() => [...objects, ...images], [objects, images]);
+  const changes = useMemo(() => [...objects, ...images, ...(paint ? [paint] : []), ...slots], [objects, images, paint, slots]);
   const mismatch = info ? changes.find((o) => o.sourceFingerprint !== info.fingerprint) : undefined;
   const staleFingerprint = source?.stale ? (info?.fingerprint ?? null) : (mismatch?.sourceFingerprint ?? null);
   const fingerprint = info && !source?.stale && !mismatch ? info.fingerprint : null;
@@ -132,8 +143,10 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
     path,
     fingerprint,
     sourcePageIndex,
+    pageIndex,
     objects: fingerprint ? objects : NO_CHANGES,
     images: fingerprint ? images : NO_IMAGES,
+    paint: fingerprint ? paint : undefined,
   });
 
   const reportFault = useCallback(
@@ -152,7 +165,8 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
   const changesOnStale = staleFingerprint
     ? args.objects.some(
         (o) =>
-          (o.kind === "sourceText" || o.kind === "sourceImage") &&
+          o.layerSlot?.sourceFingerprint === staleFingerprint ||
+          (o.kind === "sourceText" || o.kind === "sourceImage" || o.kind === "sourcePaint") &&
           o.sourceFingerprint === staleFingerprint,
       )
     : false;
@@ -176,9 +190,11 @@ export function useSourceTextPage(args: SourceTextPageArgs): SourceTextPage {
     fonts,
     objects,
     images,
+    paint,
     staleFingerprint,
+    hasLayerSlots: slots.length > 0,
     preview,
-    canShowOriginal: (objects.length > 0 || images.length > 0) && preview.bytes !== null,
+    canShowOriginal: changes.length > 0 && preview.bytes !== null,
     problem,
     reportFault,
   };
@@ -206,7 +222,7 @@ export function SourceTextBanners({
   const loading = source?.status === "loading" || pageText.status === "loading";
   return (
     <div className="st-banners">
-      {stale && (page.active || page.objects.length > 0 || page.images.length > 0) && (
+      {stale && (page.hasLayerSlots || page.paint || page.active || page.objects.length > 0 || page.images.length > 0) && (
         <Alert variant="warning">
           {fillCopy(UI.banner.stale, { name: page.fileName })}{" "}
           <button
@@ -258,7 +274,7 @@ export function SourceTextBanners({
 
 /** Top-right of the page while it has text changes (§D.7). */
 export function PreviewStatusChip({ page, showOriginal }: { page: SourceTextPage; showOriginal: boolean }) {
-  if ((page.objects.length === 0 && page.images.length === 0) || !page.fingerprint) return null;
+  if ((!page.objects.length && !page.images.length && !page.paint?.artwork.length) || !page.fingerprint) return null;
   const status = page.preview.status;
   const label = showOriginal
     ? UI.status.showingOriginal
@@ -293,12 +309,26 @@ export interface SourceTextModeProps {
   onLeave: () => void;
   /** "Add text here": the new box for the refused line (`textStampGeometry`). */
   onAddTextHere: (stamp: TextStamp) => void;
+  /** A single-line input must never flatten a paragraph created on the canvas. */
+  onEditParagraph?: (runId: string, hit?: Point) => void;
+  /** The canvas can lock an original line even if it has no committed edit. */
+  isLayerLocked?: (runId: string) => boolean;
 }
 
 export function SourceTextMode(props: SourceTextModeProps) {
   const { page, layout, session, stage, inert, guardRef, request, onRequestHandled, onLeave, onAddTextHere } = props;
   const text = page.fingerprint ? page.pageText.page : null;
   const runs = useMemo(() => text?.runs ?? [], [text]);
+  const compoundIds = useMemo(() => new Set(text && props.onEditParagraph
+    ? sourceBlocks(text, page.objects, page.images, false, page.duplicate)
+      .flatMap((b) => b.kind === "text" && b.moveUnit ? b.lines.map((l) => l.run.id) : [])
+    : []), [text, props.onEditParagraph, page.objects, page.images, page.duplicate]);
+  const { isLayerLocked } = props;
+  // Only the interaction layer is filtered. Verification and overlap checks still need the full page.
+  const targets = useMemo(
+    () => isLayerLocked ? runs.filter((run) => !isLayerLocked(run.id)) : runs,
+    [runs, isLayerLocked],
+  );
   const [focus, setFocus] = useState<{ id: string | null; tick: number }>({ id: null, tick: 0 });
   const [editing, setEditing] = useState<{ runId: string; caret: number | "all" } | null>(null);
   const [popoverId, setPopoverId] = useState<string | null>(null);
@@ -307,8 +337,29 @@ export function SourceTextMode(props: SourceTextModeProps) {
   const editingRef = useRef(editing);
   editingRef.current = editing;
   /** One move preview at a time: a drag release or a nudge, never a queue. */
-  const moving = useRef(false);
+  const moving = useRef<{ runId: string; cancelled: boolean } | null>(null);
   const handled = useRef<TextRequest | null>(null); // by identity: the canvas restarts its tick after clearing
+  const lockRef = useRef(isLayerLocked);
+
+  useLayoutEffect(() => () => {
+    if (moving.current) moving.current.cancelled = true;
+  }, [page.path, page.fingerprint, page.pageIndex, page.sourcePageIndex, page.paint]);
+
+  useLayoutEffect(() => {
+    lockRef.current = isLayerLocked;
+    // Unlocking later must not resurrect an old drag or nudge.
+    if (moving.current && isLayerLocked?.(moving.current.runId)) moving.current.cancelled = true;
+    return () => {
+      // Never apply a pending preview after leaving this mode.
+      lockRef.current = () => true;
+    };
+  }, [isLayerLocked]);
+
+  useEffect(() => {
+    if (editing && isLayerLocked?.(editing.runId)) setEditing(null);
+    if (popoverId && isLayerLocked?.(popoverId)) setPopoverId(null);
+    if (focus.id && isLayerLocked?.(focus.id)) setFocus({ id: null, tick: focus.tick });
+  }, [isLayerLocked, editing, popoverId, focus]);
 
   const announce = (sentence: string) => setSaid((s) => ({ text: sentence, n: s.n + 1 }));
   const focusRun = useCallback((id: string, move: boolean) => setFocus((f) => ({ id, tick: move ? f.tick + 1 : f.tick })), []);
@@ -321,25 +372,35 @@ export function SourceTextMode(props: SourceTextModeProps) {
   }, []);
 
   useEffect(() => {
-    guardRef.current = { isEditing: () => editingRef.current !== null, tryClose: finishEditing };
+    const guard = { isEditing: () => editingRef.current !== null, tryClose: finishEditing };
+    guardRef.current = guard;
     return () => {
-      guardRef.current = null;
+      if (guardRef.current === guard) guardRef.current = null;
     };
   }, [guardRef, finishEditing]);
 
   const edit = useCallback(
-    async (run: TextRun, caret: number | "all") => {
-      if (editingRef.current?.runId === run.id) return;
+    async (run: TextRun, caret: number | "all", hit?: Point) => {
+      if (lockRef.current?.(run.id) || editingRef.current?.runId === run.id) return;
       if (editingRef.current && !(await finishEditing())) return;
+      if (lockRef.current?.(run.id)) return;
       setPopoverId(null);
+      const edit = page.objects.find((o) => o.runId === run.id);
+      if (props.onEditParagraph && (compoundIds.has(run.id) || isTurnedLine({ run, edit }) || edit?.style.lineHeightPt || edit?.style.spans?.length ||
+          session.document?.frames?.some((f) => f.pageIndex === page.pageIndex && f.members.includes(run.id)))) {
+        if (hit) props.onEditParagraph(run.id, hit);
+        else props.onEditParagraph(run.id);
+        return;
+      }
       setEditing({ runId: run.id, caret });
       focusRun(run.id, false);
     },
-    [finishEditing, focusRun],
+    [finishEditing, focusRun, page.objects, page.pageIndex, session.document, props.onEditParagraph, compoundIds],
   );
 
   const explain = async (run: TextRun) => {
     if (editingRef.current && !(await finishEditing())) return;
+    if (lockRef.current?.(run.id)) return;
     setPopoverId(run.id);
     focusRun(run.id, false);
   };
@@ -352,7 +413,7 @@ export function SourceTextMode(props: SourceTextModeProps) {
    */
   const moveLine = async (run: TextRun, delta: { x: number; y: number }) => {
     const fingerprint = page.fingerprint;
-    if (!fingerprint || page.duplicate || moving.current) return;
+    if (!fingerprint || page.duplicate || moving.current || lockRef.current?.(run.id)) return;
     // A move is planned with every other committed change on the page. While the inline editor is
     // open its draft is not committed yet, so moving now could plan against a stale set.
     if (editingRef.current) return;
@@ -368,12 +429,14 @@ export function SourceTextMode(props: SourceTextModeProps) {
       style,
       ...(moved ? { move } : {}),
     };
-    moving.current = true;
+    const pending = { runId: run.id, cancelled: false };
+    moving.current = pending;
     try {
       const preview = await page.preview.request([
         ...page.objects.filter((o) => o.runId !== run.id).map(toTextEditIn),
         candidate,
       ]);
+      if (pending.cancelled || lockRef.current?.(run.id)) return;
       const verdict = preview.verdicts.find((v) => v.runId === run.id);
       if (!verdict?.ok || preview.pageProblem) {
         announce(
@@ -384,6 +447,19 @@ export function SourceTextMode(props: SourceTextModeProps) {
               : PROBLEM_COPY.EDIT_VERIFY_FAILED,
         );
         return;
+      }
+      if (text && isTurnedLine({ run, edit: existing ?? undefined })) {
+        // A drag translates the current ink. Never replace a rotated box by
+        // the original horizontal source bounds when a proof is incomplete.
+        const before = existing?.rect ?? run.rect;
+        const next = verdict.newRect;
+        if (!preview.pagePdf?.trim() || !next || !(next.w > 0 && next.h > 0) ||
+            ![next.x, next.y, next.w, next.h].every(Number.isFinite) ||
+            Math.max(Math.abs(next.x - before.x - delta.x), Math.abs(next.y - before.y - delta.y),
+              Math.abs(next.w - before.w), Math.abs(next.h - before.h)) > 0.05) {
+          announce(PROBLEM_COPY.EDIT_VERIFY_FAILED);
+          return;
+        }
       }
       const fields = {
         runId: run.id,
@@ -396,7 +472,7 @@ export function SourceTextMode(props: SourceTextModeProps) {
       };
       const committed = makeSourceTextObject(existing?.id ?? run.id, page.pageIndex, verdict.newRect ?? run.rect, fields);
       page.preview.seed(
-        previewSignature([...page.objects.filter((o) => o.runId !== run.id), committed], page.images),
+        previewSignature([...page.objects.filter((o) => o.runId !== run.id), committed], page.images, page.paint?.artwork),
         preview,
       );
       session.setSourceText({ ...fields, pageIndex: page.pageIndex, run, rect: verdict.newRect, move });
@@ -406,11 +482,12 @@ export function SourceTextMode(props: SourceTextModeProps) {
           : UI.announce.movedHome,
       );
     } catch (e) {
+      if (pending.cancelled || lockRef.current?.(run.id)) return;
       const err = toAppError(e);
       if (FILE_FAULTS.has(err.code)) page.reportFault(err);
       else announce(errorText(err));
     } finally {
-      moving.current = false;
+      moving.current = null;
     }
   };
 
@@ -418,22 +495,22 @@ export function SourceTextMode(props: SourceTextModeProps) {
     if (!request || request === handled.current || !text) return;
     handled.current = request;
     onRequestHandled();
-    const run = text.runs.find((r) => r.id === request.runId);
+    const run = targets.find((r) => r.id === request.runId);
     if (!run) return;
     if (request.open && run.editable && !page.duplicate) void edit(run, "all");
     else focusRun(run.id, true);
-  }, [request, text, page.duplicate, edit, focusRun, onRequestHandled]);
+  }, [request, text, targets, page.duplicate, edit, focusRun, onRequestHandled]);
 
   if (!text || text.pageReason) return null;
   const byRun = new Map(page.objects.map((o) => [o.runId, o]));
-  const editRun = editing ? (runs.find((r) => r.id === editing.runId) ?? null) : null;
-  const popRun = popoverId ? (runs.find((r) => r.id === popoverId) ?? null) : null;
+  const editRun = editing ? (targets.find((r) => r.id === editing.runId) ?? null) : null;
+  const popRun = popoverId ? (targets.find((r) => r.id === popoverId) ?? null) : null;
   const mapping = makeMapping(layout.geometry, layout.cssWidth, layout.cssHeight);
 
   return (
     <>
       <SourceTextLayer
-        runs={runs}
+        runs={targets}
         objects={page.objects}
         fonts={page.fonts}
         layout={layout}
@@ -447,9 +524,10 @@ export function SourceTextMode(props: SourceTextModeProps) {
         stage={stage}
         inert={inert}
         onFocusedChange={focusRun}
-        onEdit={(run, caret) => void edit(run, caret)}
+        onEdit={edit}
         onExplain={(run) => void explain(run)}
         onRestore={(obj) => {
+          if (lockRef.current?.(obj.runId)) return;
           session.revertSourceText(obj.id);
           announce(UI.announce.restored);
         }}
@@ -471,7 +549,7 @@ export function SourceTextMode(props: SourceTextModeProps) {
           caret={editing.caret}
           neighbourText={nextOnLine(runs, editRun)?.text ?? null}
           requestPreview={page.preview.request}
-          seedPreview={page.preview.seed}
+          seedPreview={(texts, proof) => page.preview.seed(previewSignature(texts, page.images, page.paint?.artwork), proof)}
           onApply={session.setSourceText}
           onRevert={session.revertSourceText}
           onFileError={page.reportFault}

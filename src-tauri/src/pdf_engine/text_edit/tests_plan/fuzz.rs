@@ -179,11 +179,14 @@ fn style(rng: &mut XorShift) -> SourceTextStyleIn {
         };
     }
     SourceTextStyleIn {
+        turn: None,
         size_pt: (rng.below(4) == 0).then(|| [4.0, 12.0, 13.5, 144.0][rng.below(4)]),
         face: (rng.below(4) == 0).then(|| faces[rng.below(4)]),
         fill: (rng.below(4) == 0)
             .then(|| ["#ff0000", "#000000", "#c71c1c"][rng.below(3)].to_string()),
         letter_spacing_pt: (rng.below(4) == 0).then(|| [-2.0, 0.0, 0.7, 10.0][rng.below(4)]),
+        line_height_pt: None,
+        spans: Vec::new(),
     }
 }
 

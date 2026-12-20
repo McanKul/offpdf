@@ -47,8 +47,10 @@ export function ObjectInspector({
   onPickFromPage,
   onReorder,
   sourceText,
+  hideSize,
 }: {
   obj: EditObject;
+  hideSize?: boolean;
   picking?: ColorPickTarget | null;
   /** 1-based, back = 1, front = layerCount */
   layerIndex: number;
@@ -65,7 +67,9 @@ export function ObjectInspector({
     return sourceText ? <SourceTextInspector obj={obj} {...sourceText} /> : null;
   }
   const opacity = "opacity" in obj && typeof obj.opacity === "number" ? obj.opacity : 1;
-  const shape = isClosedShapeObject(obj) ? obj : null;
+  const shape = isClosedShapeObject(obj) || obj.kind === "vector" ? obj : null;
+  const outline = obj.kind === "vector" || (shape && shape.stroke === "none");
+  const stroked = !!shape && !isNoneFill(shape.stroke);
   const filled = !!shape && !isNoneFill(shape.fill);
   const markup = isMarkupObject(obj);
   const hasBox = obj.kind !== "line" && obj.kind !== "ink" && obj.kind !== "markupInk";
@@ -238,6 +242,7 @@ export function ObjectInspector({
             type="button"
             className={`pdf-editor__toggle${filled ? " is-on" : ""}`}
             title={filled ? "Fill on — click for border only" : "Border only — click to fill"}
+            disabled={!!outline && !stroked && filled}
             aria-pressed={filled}
             onClick={() =>
               onChange({
@@ -258,14 +263,22 @@ export function ObjectInspector({
               onPickFromPage={onPickFromPage ? () => onPickFromPage("fill") : undefined}
             />
           )}
-          <ColorField
+          {outline && (
+            <button type="button" className={`pdf-editor__toggle${stroked ? " is-on" : ""}`}
+              aria-pressed={stroked} disabled={!filled && stroked}
+              title="Toggle the outline without changing the path"
+              onClick={() => onChange({ stroke: stroked ? "none" : "#111827" } as Partial<EditObject>)}>
+              <Icon name="square" size={16} /> Outline
+            </button>
+          )}
+          {(!outline || stroked) && <ColorField
             label="Border"
             icon="square"
-            value={shape.stroke ?? "#111827"}
+            value={toCssHex(shape.stroke, "#111827")}
             active={picking === "stroke"}
             onChange={(hex) => onChange({ stroke: hex } as Partial<EditObject>)}
             onPickFromPage={onPickFromPage ? () => onPickFromPage("stroke") : undefined}
-          />
+          />}
         </>
       )}
 
@@ -280,18 +293,18 @@ export function ObjectInspector({
         />
       )}
 
-      {(shape || obj.kind === "line" || obj.kind === "ink") && (
+      {((shape && (!outline || stroked)) || obj.kind === "line" || obj.kind === "ink") && (
         <DraftNumber
           label="Line width"
           value={(shape ? shape.strokeWidth : obj.kind === "line" || obj.kind === "ink" ? obj.strokeWidth : undefined) ?? 1.5}
-          min={0.5}
-          max={24}
+          min={obj.kind === "vector" ? 0.01 : 0.5}
+          max={obj.kind === "vector" ? 2048 : 24}
           suffix="pt"
           onCommit={(n) => onChange({ strokeWidth: n } as Partial<EditObject>)}
         />
       )}
 
-      {hasBox && (
+      {hasBox && !hideSize && (
         <div className="pdf-editor__wh">
           <div className="pdf-editor__wh-row">
             <DraftNumber

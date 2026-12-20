@@ -91,13 +91,13 @@ export const TOOLS: ToolMeta[] = [
   {
     id: "editPdf",
     name: "Edit PDF",
-    description: "Change existing text, add text, images and shapes, or fill existing form fields.",
+    description: "Edit text, move images and arrange layers on the PDF canvas.",
     longDescription:
-      "Change existing text in the document's own font, add text, images and shapes, or fill existing AcroForm fields, then save a new copy.",
-    icon: "fileText",
+      "Open a PDF to edit text, move images, fill forms and arrange layers. Save your changes as a new copy.",
+    icon: "pencil",
     path: "/tools/edit-pdf",
     category: "Organize",
-    aliases: ["annotations", "edit text"],
+    aliases: ["annotations", "edit text", "canvas", "layers"],
   },
   {
     id: "poster",

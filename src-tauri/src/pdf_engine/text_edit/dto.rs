@@ -58,6 +58,12 @@ pub struct VecDto {
 #[serde(rename_all = "camelCase")]
 pub struct ImageOccurrenceDto {
     pub rect: RectDto,
+    /// Fraction of the full paint visible on each unrotated page axis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_crop: Option<[f64;2]>,
+    /// A rotated photo can still move, scale proportionally and be removed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tilted: bool,
     pub locator: String,
     pub movable: bool,
     pub reason: Option<TextReason>,
@@ -72,7 +78,17 @@ pub struct PageTextDto {
     pub runs: Vec<TextRunDto>,
     /// Directly painted image occurrences of the page (not its text).
     pub images: Vec<ImageOccurrenceDto>,
+    pub artwork: Vec<super::native_paint::NativePaintDto>,
+    /// A page can contain only hidden vector paints, with no selectable layer members.
+    pub has_optional_content: bool,
+    pub layers: Vec<SourceLayerDto>,
     pub fonts: Vec<TextFontDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SourceLayerDto {
+    pub name: String,
+    pub members: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,6 +105,9 @@ pub struct TextRunDto {
     pub descent: f64,
     pub caret_offsets: Vec<f64>,
     pub editable: bool,
+    /// Text and style stay read-only; a verified pure translation is possible.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub move_only: bool,
     pub reason: Option<TextReason>,
     /// `Some` iff editable.
     pub metrics: Option<RunMetricsDto>,
@@ -174,7 +193,7 @@ pub struct EditVerdictDto {
     pub detail: Option<String>,
     pub delta_pt: f64,
     pub new_rect: Option<RectDto>,
-    /// Caret offsets of the new text (planned advances) when ok.
+    /// One advance per Unicode scalar boundary. Distances restart after each LF.
     pub caret_offsets: Option<Vec<f64>>,
 }
 
@@ -254,7 +273,7 @@ impl FontSet {
     }
 }
 
-fn font_dto(key: String, m: &FontModel) -> TextFontDto {
+pub(super) fn font_dto(key: String, m: &FontModel) -> TextFontDto {
     let alphabet = m.alphabet();
     TextFontDto {
         key,
@@ -364,6 +383,7 @@ fn form_line_dto(l: &SourceFormLine) -> TextRunDto {
         descent: l.descent,
         caret_offsets: l.caret_offsets.clone(),
         editable: false,
+        move_only: false,
         reason: Some(l.reason),
         metrics: None,
         style: None,
@@ -371,7 +391,58 @@ fn form_line_dto(l: &SourceFormLine) -> TextRunDto {
     }
 }
 
-pub fn page_text(model: &PageModel, classified: &SourcePageResult) -> PageTextDto {
+/// Only direct page paints have page resource names. Never infer layer membership by
+/// rectangle (different occurrences of the same image can even be coincident).
+fn source_layers(
+    ctx: &super::context::SnapshotContext,
+    model: &PageModel,
+    images: &[ImageOccurrenceDto],
+) -> Vec<SourceLayerDto> {
+    use super::context::{resolve, Lookup, Res};
+    use super::state::MarkedStack;
+    let doc = ctx.doc();
+    let Ok(res) = Res::of_page(doc, model.walk.page_id) else {
+        return Vec::new();
+    };
+    let mut groups = BTreeMap::new();
+    let mut add = |stack: &MarkedStack, member: &str| {
+        let Some(key) = stack.iter().find_map(|m| m.oc_key.as_deref()) else { return };
+        if stack.has_hidden_content() {
+            return;
+        }
+        let Lookup::Found(entry) = res.entry(doc, b"Properties", key) else { return };
+        let Some(id) = entry.id else { return };
+        let group = groups.entry(id).or_insert_with(|| {
+            let name = entry.value.as_dict().ok()
+                .and_then(|d| d.get(b"Name").ok())
+                .and_then(|v| resolve(doc, v))
+                .filter(|(_, v)| v.as_str().is_ok_and(|s| s.len() <= 1024))
+                .and_then(|(_, v)| lopdf::decode_text_string(v).ok())
+                .map(|s| s.chars().filter(|c| !c.is_control()).take(100).collect::<String>())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("Layer {}", id.0));
+            SourceLayerDto { name, members: Vec::new() }
+        });
+        group.members.push(member.to_owned());
+    };
+    for run in &model.runs {
+        if let Some(rec) = run.members.first().and_then(|i| model.walk.records.get(*i)) {
+            add(&rec.before.marked, &run.id);
+        }
+    }
+    if !images.is_empty() {
+        let paints: HashMap<_, _> = model.walk.paints.iter()
+            .filter_map(|p| Some((p.span.clone()?, &p.state.marked))).collect();
+        for image in images {
+            if let Some(stack) = super::rewrite::image_span(&image.locator).and_then(|span| paints.get(&span)) {
+                add(stack, &image.locator);
+            }
+        }
+    }
+    groups.into_values().collect()
+}
+
+pub fn page_text(ctx: &super::context::SnapshotContext, model: &PageModel, classified: &SourcePageResult) -> PageTextDto {
     let caps: HashMap<&str, &SourceRunCapability> = classified
         .runs
         .iter()
@@ -404,6 +475,8 @@ pub fn page_text(model: &PageModel, classified: &SourcePageResult) -> PageTextDt
                 descent: run.descent,
                 caret_offsets: run.caret_offsets.clone(),
                 editable,
+                move_only: !editable && classified.page_reason.is_none()
+                    && reason == run.reason && run.move_only(&model.walk),
                 reason,
                 metrics,
                 style,
@@ -412,16 +485,56 @@ pub fn page_text(model: &PageModel, classified: &SourcePageResult) -> PageTextDt
         })
         .chain(classified.form_lines.iter().map(form_line_dto))
         .collect();
-    let images = classified
+    // Classification intentionally flags any rotated/reflected image. The
+    // occurrence editor can safely compose transformations on orthogonal axes.
+    let movable_frames: std::collections::HashMap<_,_> = model.walk.paints.iter()
+        .filter(|p| matches!(p.kind, super::walker::PaintKind::ImageXObject { .. })
+            && !p.unsupported_mask()
+            && (super::geometry::axis_aligned(&p.state.ctm) || p.tilted_picture()))
+        .filter_map(|p| Some((p.span.clone()?,p))).collect();
+    let images: Vec<_> = classified
         .occurrences
         .iter()
         .filter(|o| o.kind == SourceKind::Image)
-        .map(image_occurrence_dto)
+        .map(|o| {
+            let mut image = image_occurrence_dto(o);
+            let paint=super::rewrite::image_span(&o.locator).and_then(|span|movable_frames.get(&span));
+            image.tilted = paint.is_some_and(|p| p.tilted_picture());
+            // An occurrence move changes only the invocation. The original
+            // classification is intentionally stricter about external masks.
+            if o.reason == Some(TextReason::MaskedImage)
+                && classified.page_reason.is_none()
+                && paint.is_some_and(|p| p.depth == 0 && p.xobject.is_some_and(|x| x.verified_plane))
+            {
+                image.movable = true;
+                image.reason = None;
+            }
+            if matches!(o.reason, Some(TextReason::TransformedImage | TextReason::SharedXobject)) {
+                image.movable = paint.is_some();
+            }
+            image.saved_crop=paint.and_then(|p| {
+                p.local_crop.as_ref()?;
+                let [x,y,r,t]=p.bbox?;
+                let ratios=[o.rect.w/(r-x),o.rect.h/(t-y)];
+                ratios.iter().all(|v|v.is_finite() && *v>0. && *v<=1.+1e-6)
+                    .then(||ratios.map(|v|v.min(1.)))
+            });
+            image
+        })
         .collect();
     PageTextDto {
         fingerprint: model.fingerprint.to_string(),
         page_index: model.page_index,
         page_reason: classified.page_reason,
+        has_optional_content: ctx.doc().catalog().is_ok_and(|c| c.has(b"OCProperties")),
+        layers: source_layers(ctx, model, &images),
+        artwork: if classified.page_reason.is_none() {
+            let mut artwork = super::native_paint::inspect(ctx, model);
+            super::native_paint::bind_members(model, &images, &mut artwork);
+            artwork
+        } else {
+            Vec::new()
+        },
         runs,
         images,
         fonts: fonts.into_dtos(),
@@ -430,6 +543,8 @@ pub fn page_text(model: &PageModel, classified: &SourcePageResult) -> PageTextDt
 
 fn image_occurrence_dto(o: &SourceOccurrence) -> ImageOccurrenceDto {
     ImageOccurrenceDto {
+        saved_crop: None,
+        tilted: false,
         rect: rect_dto([o.rect.x, o.rect.y, o.rect.w, o.rect.h]),
         locator: o.locator.clone(),
         // The classifier refuses a reused image for text reasons; a move only rewrites this

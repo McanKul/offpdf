@@ -13,7 +13,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import {
   blockingVerdict,
   displayedSize,
-  editsSignature,
   estimateDeltaPt,
   isNoOpEdit,
   makeMapping,
@@ -68,7 +67,8 @@ export interface SourceTextEditorProps {
   /** Text of the next run on the line, for the overlap message. */
   neighbourText: string | null;
   requestPreview: (edits: TextEditIn[]) => Promise<TextPreview>;
-  seedPreview: (signature: string, preview: TextPreview) => void;
+  /** The parent adds committed images and artwork to the full cache key. */
+  seedPreview: (texts: SourceTextObject[], preview: TextPreview) => void;
   onApply: (input: SetSourceTextInput) => void;
   onRevert: (id: string) => void;
   onClose: (outcome: { focusRun: boolean; announce: string | null }) => void;
@@ -179,7 +179,7 @@ export function SourceTextEditor(props: SourceTextEditorProps) {
           ...(move ? { move } : {}),
         };
         const committed = makeSourceTextObject(existing?.id ?? run.id, props.pageIndex, verdict.newRect ?? run.rect, fields);
-        props.seedPreview(editsSignature([...props.others, committed]), preview);
+        props.seedPreview([...props.others, committed], preview);
         props.onApply({ ...fields, pageIndex: props.pageIndex, run, rect: verdict.newRect });
         close({ focusRun: opts.focusRun, announce: fillCopy(UI.announce.applied, { width: widthSentence(verdict.deltaPt, true) }) });
         return true;

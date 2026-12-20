@@ -26,6 +26,7 @@ use words::check_words;
 
 mod ink;
 pub(crate) mod near;
+pub(crate) mod overlay;
 mod words;
 
 pub use near::NearGlyphs;
@@ -177,8 +178,8 @@ fn ppm_token(data: &[u8], at: &mut usize) -> Option<u64> {
         .ok()
 }
 
-/// Parses a binary (P6, maxval 255) PPM with a checked header.
-pub(crate) fn parse_ppm(data: &[u8]) -> Option<Raster> {
+/// Dimensions and checked body bounds of the first binary P6 frame.
+fn ppm_frame(data: &[u8]) -> Option<(u32, u32, usize, usize)> {
     if data.get(..2) != Some(b"P6") {
         return None;
     }
@@ -194,15 +195,29 @@ pub(crate) fn parse_ppm(data: &[u8]) -> Option<Raster> {
         return None;
     }
     let len = usize::try_from(pixels.checked_mul(3)?).ok()?;
-    let body = data.get(at + 1..)?;
-    if body.len() != len {
-        return None;
+    let start = at.checked_add(1)?;
+    let end = start.checked_add(len)?;
+    data.get(start..end)?;
+    Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?, start, end))
+}
+
+/// Read exactly one bounded P6 frame. Reuse the allocation for the RGB payload
+/// instead of retaining both the PPM and a second full-page copy.
+fn read_ppm(mut input: impl Read, len: u64) -> std::io::Result<Option<Raster>> {
+    let cap = RENDER_PIXELS_MAX * 3 + PPM_HEADER_MAX as u64 + 1;
+    if len > cap {
+        return Ok(None);
     }
-    Some(Raster {
-        w: u32::try_from(w).ok()?,
-        h: u32::try_from(h).ok()?,
-        rgb: body.to_vec(),
-    })
+    let mut rgb = vec![0; len as usize];
+    input.read_exact(&mut rgb)?;
+    let Some((w, h, start, end)) = ppm_frame(&rgb) else {
+        return Ok(None);
+    };
+    if end != rgb.len() || input.read(&mut [0])? != 0 {
+        return Ok(None);
+    }
+    rgb.drain(..start);
+    Ok(Some(Raster { w, h, rgb }))
 }
 
 /// `pdftoppm -r dpi -f n -l n -singlefile <pdf> <work>/<prefix>`, then the PPM read back
@@ -239,16 +254,14 @@ pub fn render_page(
             out.stderr.trim()
         )))
     } else {
-        let cap = RENDER_PIXELS_MAX
-            .saturating_mul(3)
-            .saturating_add(PPM_HEADER_MAX as u64 + 1);
-        let mut data = Vec::new();
         std::fs::File::open(&file)
-            .and_then(|f| f.take(cap.saturating_add(1)).read_to_end(&mut data))
+            .and_then(|f| {
+                let len = f.metadata()?.len();
+                read_ppm(f, len)
+            })
             .map_err(|e| verify_failed(&format!("check=render could not read the render: {e}")))
-            .and_then(|_| {
-                parse_ppm(&data)
-                    .ok_or_else(|| verify_failed("check=render the render is not a usable PPM"))
+            .and_then(|frame| {
+                frame.ok_or_else(|| verify_failed("check=render the render is not a usable PPM"))
             })
     };
     let _ = std::fs::remove_file(&file);
@@ -552,6 +565,11 @@ pub(crate) fn check_pixels(
             }
             next_event = next_event.saturating_add(1);
         }
+        // Most edits affect a handful of rows. Always advance mask events,
+        // but equal RGB bytes cannot change visibility or either pixel count.
+        if row_a == row_b {
+            continue;
+        }
         prefix.clear();
         prefix.push(0);
         let (mut changed, mut row_outside, mut row_kept) = (0u32, 0u64, 0u64);
@@ -633,4 +651,26 @@ pub fn check_independent(
             .map(|(v, (exp, _, _, _))| *v || !exp.glyphs_changed)
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::read_ppm;
+
+    #[test]
+    fn single_frame_keeps_binary_pixels_and_rejects_invalid_lengths() {
+        let bytes = b"P6\n2 1\n255\n\n\0 \xFF\x80\x01";
+        let len = bytes.len() as u64;
+        let frame = read_ppm(bytes.as_slice(), len).unwrap().unwrap();
+        assert_eq!((frame.w, frame.h), (2, 1));
+        assert_eq!(frame.rgb, [10, 0, 32, 255, 128, 1]);
+        let extra = [bytes.as_slice(), b"x"].concat();
+        // Extra data present before or added after the length was read.
+        for n in [len, len + 1] {
+            assert!(read_ppm(extra.as_slice(), n).unwrap().is_none());
+        }
+        assert!(read_ppm(bytes.as_slice(), len - 1).unwrap().is_none());
+        assert!(read_ppm(bytes.as_slice(), len + 1).is_err());
+        assert!(read_ppm(bytes.as_slice(), u64::MAX).unwrap().is_none());
+    }
 }

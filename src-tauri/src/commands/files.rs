@@ -109,6 +109,7 @@ fn preview_image_sync(path: &str) -> Result<ImagePreview, AppError> {
     img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
         .map_err(|e| AppError::io("Could not preview the image.", e))?;
     Ok(ImagePreview {
+        sha256: inspected.sha256,
         width: w0,
         height: h0,
         data_url: format!("data:image/png;base64,{}", crate::pdf_engine::render::base64(&buf)),

@@ -437,12 +437,18 @@ pub(crate) fn page_parts(pdf: &Path, page: u32) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// What page `page` of `pdf` draws: its parts concatenated, and the decoded data of every Form
-/// XObject of its resources (qpdf's overlay wrapper holds the original content there).
+/// Original content may live in a qpdf Form or in the middle stream of our
+/// three-part canvas program. Never count an arbitrary matching fragment.
 pub(crate) fn page_holdings(pdf: &Path, page: u32) -> Vec<Vec<u8>> {
     let snap = read_verification_snapshot(pdf, VERIFY_CAP).unwrap_or_else(|e| panic!("{e}"));
     let id = *snap.pages.get(page as usize).expect("page");
-    let mut out = vec![page_parts(pdf, page).concat()];
+    let parts = page_parts(pdf, page);
+    let mut out = vec![parts.concat()];
+    if let [save, source, overlay] = parts.as_slice() {
+        if save == b"q\n" && overlay.starts_with(b"\nn\nQ\nq\n") && overlay.ends_with(b"Q\n") {
+            out.push(source.clone());
+        }
+    }
     out.extend(page_forms(&snap.doc, id));
     out
 }

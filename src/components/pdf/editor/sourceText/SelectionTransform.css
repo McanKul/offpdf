@@ -1,0 +1,5 @@
+.sc-dimensions .sc-turn { gap: 5px; }
+.sc-turn .btn { padding: 6px; border-color: var(--border); }
+.sc-turn label { padding-right: 7px; white-space: nowrap; }
+.sc-turn input { font-variant-numeric: tabular-nums; }
+.sc-turn input:disabled { opacity: .58; }
