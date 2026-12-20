@@ -552,19 +552,21 @@ export function PdfEditorCanvas({
         session.redo();
         return;
       }
-      if (mod && e.key.toLowerCase() === "c") {
+      // Bare shortcuts only: Shift or Alt variants (paste as plain text…) belong to the system.
+      const bare = !e.shiftKey && !e.altKey;
+      if (mod && bare && e.key.toLowerCase() === "c") {
         if (!canCopy) return;
         e.preventDefault();
         if (!e.repeat) void copySelection();
         return;
       }
-      if (mod && e.key.toLowerCase() === "v") {
+      if (mod && bare && e.key.toLowerCase() === "v") {
         if (!clipboardRef.current) return;
         e.preventDefault();
         pasteClipboard();
         return;
       }
-      if (mod && e.key.toLowerCase() === "d") {
+      if (mod && bare && e.key.toLowerCase() === "d") {
         if (!canCopy) return;
         e.preventDefault();
         if (!e.repeat) void copySelection(true);

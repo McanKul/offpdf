@@ -188,7 +188,7 @@ function Layers({ paint, rows, selection, disabled }: {
           disabled={disabled || item.locked}>
           <Icon name={icons[item.kind]} size={15} /><span dir="auto" title={name}>{name}</span>
           {row.grouped && <small className="np-grouped" title="Select the entire group">Grouped</small>}
-          {item.locked ? <Icon name="lock" size={13} /> : (item.changed || item.sourceChanged) && <i aria-label="Edited" />}
+          {item.locked ? <Icon name="lock" size={13} /> : (item.changed || item.sourceChanged) && <i role="img" aria-label="Edited" />}
           {item.fill && <span className="np-dot" aria-hidden="true" style={{ background: item.fill }} />}
         </button>
       </li>;

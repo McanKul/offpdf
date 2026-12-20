@@ -242,7 +242,9 @@ export function SourceCanvasLayer({ canvas, layout, onLeave, surface, gesture, p
   })),
     [dropped, canvas.selected, layout]);
   const keyDown = (e: KeyboardEvent<SVGGElement>, block: SourceBlock) => {
-    if (canvas.frozen || !/^(Arrow(Up|Right|Down|Left)|Enter| |Delete|Backspace|Escape)$/.test(e.key)) return;
+    // Leave Cmd/Ctrl/Alt combinations to the editor and assistive technology; Shift is the 10 pt nudge.
+    if (canvas.frozen || e.metaKey || e.ctrlKey || e.altKey ||
+        !/^(Arrow(Up|Right|Down|Left)|Enter| |Delete|Backspace|Escape)$/.test(e.key)) return;
     e.preventDefault();
     e.stopPropagation();
     const targets = canvas.keySet.has(block.key) ? canvas.chosen : canvas.index.byKey.get(block.key)?.items ?? [block];

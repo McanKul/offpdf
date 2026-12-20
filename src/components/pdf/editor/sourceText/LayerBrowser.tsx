@@ -163,7 +163,7 @@ export function LayerBrowser({ canvas, layout, reveal, state }: {
               <span>{b.kind === "image" && layout && isPageImage(b.rect, layout.geometry)
                 ? "Page image" : b.label}</span>
               {b.locked ? <Icon name="lock" size={13} /> : b.changed ?
-                <i aria-label="Edited" /> : b.kind === "text" && b.lines.length > 1 && <small>{b.lines.length}</small>}
+                <i role="img" aria-label="Edited" /> : b.kind === "text" && b.lines.length > 1 && <small>{b.lines.length}</small>}
             </button>
             <LayerActions canvas={canvas} itemKey={b.key} label={b.label} />
             </div>

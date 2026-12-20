@@ -26,7 +26,10 @@ export function useCanvasActions(options: Options) {
   const { artwork } = canvas;
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const ready = enabled && !!layout && !canvas.original && !canvas.frozen;
-  useLayoutEffect(() => { setAnchor(null); }, [ready, page, session.document]);
+  // Close on content changes only: opening the menu on an unselected block selects
+  // it first, and that selection change must not close the menu it opened.
+  const { objects, groups, frames } = session.document;
+  useLayoutEffect(() => { setAnchor(null); }, [ready, page, objects, groups, frames]);
 
   function open(e: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>, keyboard: boolean) {
     if (!ready || !(e.target instanceof Element) || e.target.closest(inputSelector)) return;

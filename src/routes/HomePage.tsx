@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { HomeToolsSection } from "@/components/home/HomeToolsSection";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -123,9 +122,9 @@ export function HomePage() {
         <section className="home-intake" aria-label="Add files">
           <WorkspaceFilePicker selectable={false} />
         </section>
-        <Link className="canvas-entry" to={getTool("editPdf").path} aria-label="Edit PDF in PDF Canvas">
+        <Link className="canvas-entry" to={getTool("editPdf").path} aria-labelledby="canvas-entry-title">
           <div>
-            <h2>PDF Canvas</h2>
+            <h2 id="canvas-entry-title">PDF Canvas</h2>
             <p>Edit text, move images and arrange layers on the page.</p>
             <span className="btn btn--primary btn--sm">Edit PDF <Icon name="chevronRight" size={14} /></span>
           </div>
