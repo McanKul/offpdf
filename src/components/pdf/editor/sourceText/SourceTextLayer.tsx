@@ -3,7 +3,7 @@
  * §D.6, §D.9, §D.10): one Tab stop with roving focus, arrows move through
  * `readingNeighbour`, Enter/F2/Space edit or explain, Delete restores, Esc
  * leaves. The pointer is hit-tested by the layer itself (smallest box, then
- * nearest baseline; ≥ 24 px tall hit areas), edited lines with their new
+ * nearest baseline; ≥ 24 px across each baseline), edited lines with their new
  * geometry. Only lines near the visible part of the stage are rendered, plus
  * the focused, open and edited ones.
  */
@@ -21,9 +21,13 @@ import {
   viewportToPdf,
   type CssRect,
   type NeighbourKey,
+  type Point,
   type SourceTextObject,
 } from "@/lib/editor";
 import { UI, editedRunLabel, fillCopy, reasonCopy, warningCopy } from "@/lib/editor/sourceTextCopy";
+import { lineDirection } from "@/lib/editor/sourceBlocks";
+import { insideLine, obliqueFrame, type LineFrame } from "@/lib/editor/obliqueText";
+import { isTurnedLine } from "@/lib/editor/sourceTurn";
 import type { TextFont, TextPreview, TextRun } from "@/lib/types";
 import type { PageLayout } from "../PageSurface";
 
@@ -49,6 +53,7 @@ interface RunView {
   obj: SourceTextObject | null;
   css: CssRect;
   hit: CssRect;
+  frame: LineFrame | null;
   area: number;
   caretOffsets: number[];
   /** The line's current origin on screen. */
@@ -83,7 +88,7 @@ export interface SourceTextLayerProps {
   /** Space-to-pan is active: let the stage take the pointer. */
   inert: boolean;
   onFocusedChange: (id: string, moveFocus: boolean) => void;
-  onEdit: (run: TextRun, caret: number | "all") => void;
+  onEdit: (run: TextRun, caret: number | "all", hit?: Point) => void;
   onExplain: (run: TextRun) => void;
   onRestore: (obj: SourceTextObject) => void;
   /** Add a user-space displacement to the line (one undo step per call). */
@@ -110,7 +115,7 @@ function hitTest(views: RunView[], p: { x: number; y: number }): RunView | null 
   let best: RunView | null = null;
   let bestDist = Infinity;
   for (const v of views) {
-    if (!contains(v.hit, p)) continue;
+    if (v.frame ? !insideLine(v.frame, p, MIN_HIT_PX) : !contains(v.hit, p)) continue;
     const dist = Math.abs((p.x - v.origin.x) * v.dir.y - (p.y - v.origin.y) * v.dir.x);
     if (!best || v.area < best.area - 0.5 || (Math.abs(v.area - best.area) <= 0.5 && dist < bestDist)) {
       best = v;
@@ -162,10 +167,15 @@ function buildViews({ runs, objects, fonts, layout, preview, duplicate }: ViewIn
       ? editedGeometry(run, obj, verdict, fonts)
       : { rect: run.rect, caretOffsets: run.caretOffsets, origin: run.origin };
     const css = pdfRectToViewport(geom.rect, mapping);
-    const h = Math.max(css.h, MIN_HIT_PX);
+    const line = { run, edit: obj ?? undefined };
+    const dir = lineDirection(line);
+    const frame = obliqueFrame(line, mapping, geom.rect);
     const o = pdfToViewport(geom.origin, mapping);
-    const o2 = pdfToViewport({ x: geom.origin.x + run.dir.x, y: geom.origin.y + run.dir.y }, mapping);
+    const o2 = pdfToViewport({ x: geom.origin.x + dir.x, y: geom.origin.y + dir.y }, mapping);
     const len = Math.hypot(o2.x - o.x, o2.y - o.y) || 1;
+    const vertical = Math.abs(o2.y - o.y) > Math.abs(o2.x - o.x);
+    const w = vertical ? Math.max(css.w, MIN_HIT_PX) : css.w;
+    const h = vertical ? css.h : Math.max(css.h, MIN_HIT_PX);
     const notes: string[] = [];
     let flagged: RunView["flagged"] = null;
     if (verdict && !verdict.ok && obj) {
@@ -185,8 +195,9 @@ function buildViews({ runs, objects, fonts, layout, preview, duplicate }: ViewIn
       run,
       obj,
       css,
-      hit: { x: css.x, y: css.y + css.h / 2 - h / 2, w: css.w, h },
-      area: css.w * css.h,
+      frame,
+      hit: { x: css.x + (css.w - w) / 2, y: css.y + (css.h - h) / 2, w, h },
+      area: frame ? frame.w * frame.h : css.w * css.h,
       caretOffsets: geom.caretOffsets,
       origin: o,
       pdfOrigin: { x: geom.origin.x, y: geom.origin.y },
@@ -280,12 +291,13 @@ export function SourceTextLayer(props: SourceTextLayerProps) {
 
   const moveBusy = useRef(false);
 
-  const activate = (v: RunView, caret: number | "all") => {
+  const activate = (v: RunView, caret: number | "all", hit?: Point) => {
     if (moveBusy.current) return;
     props.onFocusedChange(v.run.id, false);
     if (duplicate) return;
-    if (v.run.editable) props.onEdit(v.run, caret);
-    else props.onExplain(v.run);
+    if (!v.run.editable) props.onExplain(v.run);
+    else if (hit) props.onEdit(v.run, caret, hit);
+    else props.onEdit(v.run, caret);
   };
 
   const local = (e: { clientX: number; clientY: number }) => {
@@ -479,15 +491,19 @@ export function SourceTextLayer(props: SourceTextLayerProps) {
         const p = local(e);
         const v = hitTest(views, p);
         if (v) {
-          activate(
-            v,
-            v.run.editable ? caretIndexAt(v.run, viewportToPdf(p, mapping), v.caretOffsets, v.pdfOrigin) : "all",
-          );
+          const hit = viewportToPdf(p, mapping);
+          const line = { run: v.run, edit: v.obj ?? undefined };
+          const run = v.obj?.style.turn ? { ...v.run, dir: lineDirection(line) } : v.run;
+          activate(v, run.editable ? caretIndexAt(run, hit, v.caretOffsets, v.pdfOrigin) : "all",
+            isTurnedLine(line) ? hit : undefined);
         }
       }}
     >
       {shown.map((v, i) => {
         const pending = drag?.id === v.run.id ? drag : null;
+        const f = v.frame;
+        const matrix = f ? `matrix(${f.along.x}, ${f.along.y}, ${f.down.x}, ${f.down.y}, 0, 0)` : "";
+        const translate = pending ? `translate(${pending.dx}px, ${pending.dy}px)` : "";
         return (
           <button
             key={v.run.id}
@@ -498,11 +514,11 @@ export function SourceTextLayer(props: SourceTextLayerProps) {
             type="button"
             className={`st-run is-${v.state}${v.flagged ? ` is-${v.flagged}` : ""}${v.run.substituted ? " is-substituted" : ""}${hoverId === v.run.id ? " is-hover" : ""}${pending ? " is-dragging" : ""}`}
             style={{
-              left: v.css.x,
-              top: v.css.y,
-              width: Math.max(v.css.w, 1),
-              height: Math.max(v.css.h, 1),
-              ...(pending ? { transform: `translate(${pending.dx}px, ${pending.dy}px)` } : {}),
+              left: f ? f.center.x - f.w / 2 : v.css.x,
+              top: f ? f.center.y - f.h / 2 : v.css.y,
+              width: Math.max(f?.w ?? v.css.w, 1),
+              height: Math.max(f?.h ?? v.css.h, 1),
+              transform: [translate, matrix].filter(Boolean).join(" ") || undefined,
             }}
             tabIndex={v.run.id === rovingId ? 0 : -1}
             aria-label={v.label}

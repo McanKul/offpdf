@@ -96,7 +96,7 @@ export const UI = {
     fontEmbedded: "{name} · embedded",
     fontNotIncluded: "{name} · not included in the PDF",
   },
-  navBlocked: "Finish or cancel the text change on this page first.",
+  navBlocked: "Finish or cancel the edit on this page first.",
   jobLabel: {
     objects: "Edit PDF · {n} object",
     objectsPlural: "Edit PDF · {n} objects",
@@ -190,7 +190,7 @@ export const REASON_COPY: Record<TextReason, ReasonCopy> = {
   ZERO_SIZE: { short: "no visible size", title: "No visible size", body: "This text is drawn at zero size." },
   VERTICAL: { short: "vertical text", title: "Vertical text", body: "This text runs top to bottom. Only lines that read across the page can be changed." },
   MIRRORED_TEXT: { short: "mirrored", title: "Mirrored text", body: "This text is drawn mirrored, so new letters can't be placed the same way." },
-  ROTATED_TEXT: { short: "turned at an angle", title: "Turned at an angle", body: "This line doesn't run straight across the page as shown. Only level lines can be changed." },
+  ROTATED_TEXT: { short: "turned at an angle", title: "Turned at an angle", body: "This text is at an unsupported angle." },
   SKEWED_TEXT: { short: "tilted line", title: "Tilted line", body: "This line's baseline is tilted by the page layout, so it can't be changed safely." },
   CLIPPED: { short: "partly cut off", title: "Partly cut off", body: "Part of this text is cut off by the page edge or a clipping area, so a change might not show." },
   OPTIONAL_CONTENT: { short: "on a layer", title: "On a layer", body: "This text is on a layer that is hidden or depends on viewer settings, so a change might not show." },

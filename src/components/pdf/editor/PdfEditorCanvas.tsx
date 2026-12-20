@@ -5,29 +5,29 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Icon } from "@/components/ui/Icon";
+import { useCanvasActions } from "./useCanvasActions";
 import { Spinner } from "@/components/ui/Spinner";
 import { Alert } from "@/components/ui/Alert";
 import { useToast } from "@/components/ui/Toast";
-import { listPdfAnnots, pagePdf, pickImageFile, previewImage } from "@/lib/tauriCommands";
+import { copyPdfPicture, measureCopiedText, listPdfAnnots, pagePdf, pickImageFile, previewImage } from "@/lib/tauriCommands";
 import { toAppError } from "@/lib/types";
 import { base64ToBytes } from "@/lib/pdfjs";
-import type { EditObject, FormField, ShapeStyle } from "@/lib/editor";
+import type { EditObject, FormField, Point, ShapeStyle } from "@/lib/editor";
 import type { ListedMarkup } from "@/lib/types";
 import type { TextStamp } from "@/lib/editor/sourceText";
 import { UI } from "@/lib/editor/sourceTextCopy";
 import type { TextSources } from "@/features/edit-pdf/useTextSources";
 import {
-  cloneObject,
   isAlignableObject,
   isClosedShapeObject,
   makeMapping,
-  offsetObject,
   pdfRectToViewport,
   placeImagePdfRect,
   previewSignature,
@@ -38,6 +38,14 @@ import {
 import { PageSurface, type PageLayout } from "./PageSurface";
 import { EditorOverlay, type EditorTool } from "./EditorOverlay";
 import { FormFieldsOverlay } from "./FormFieldsOverlay";
+import { withinVectorBudget } from "@/lib/editor/vectorPath";
+import { materializeArtwork } from "@/lib/editor/artworkClipboard";
+import { copyOverlays, pasteOverlays, type OverlayClipboard } from "@/lib/editor/overlayClipboard";
+import { MixedLayerPanel } from "./sourceText/MixedLayerPanel";
+import { useMixedLayers } from "./sourceText/useMixedLayers";
+import { isStackable, layerStack } from "@/lib/editor/layerOrder";
+import { NativePaintLayer, NativePaintPanel } from "./sourceText/NativePaint";
+import { LayerActions } from "./sourceText/LayerActions";
 import { ObjectList } from "./ObjectList";
 import { ObjectInspector, type ColorPickTarget } from "./ObjectInspector";
 import type { SHAPE_TOOLS } from "./ShapePicker";
@@ -51,12 +59,15 @@ import {
   type SourceTextGuard,
   type TextRequest,
 } from "./sourceText/SourceTextMode";
-import { SourceImageLayer } from "./sourceText/SourceImageLayer";
+import { addedKey } from "@/lib/editor/canvasLayout";
+import { SourceLayers } from "./sourceText/SourceLayers";
+import { useSourceCanvas } from "./sourceText/useSourceCanvas";
+import { PictureCropOverlay } from "./sourceText/PictureCropOverlay";
+import { nodeTarget, useVectorNodes } from "./VectorNodes";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
 const STEP = 0.25;
-const PASTE_NUDGE = 14;
 
 function newObjectId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -115,7 +126,9 @@ export function PdfEditorCanvas({
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [layout, setLayout] = useState<PageLayout | null>(null);
+  // PDF.js paints into a buffer before swapping canvases. Switch the SVG ink
+  // off on that same frame, not when the PDF request is first submitted.
+  const [layout, setLayout] = useState<(PageLayout & { baked?: ReadonlySet<string> }) | null>(null);
   const [tool, setTool] = useState<EditorTool>(DEFAULT_EDITOR_TOOL);
   /** Show original is on for one set of changes; a commit, restore or undo turns it off. */
   const [originalFor, setOriginalFor] = useState<string | null>(null);
@@ -137,8 +150,8 @@ export function PdfEditorCanvas({
   const stageRef = useRef<HTMLDivElement>(null);
   const pageCanvasRef = useRef<HTMLCanvasElement>(null);
   const panRef = useRef<{ x: number; y: number; sl: number; st: number } | null>(null);
-  const clipboardRef = useRef<EditObject[]>([]);
-  const pasteGen = useRef(1);
+  const clipboardRef = useRef<OverlayClipboard | null>(null);
+  const pasteGen = useRef(new Map<number, number>());
   const [canPaste, setCanPaste] = useState(false);
   const lastShapeStyle = useRef<ShapeStyle>({
     fill: "none",
@@ -146,23 +159,6 @@ export function PdfEditorCanvas({
     strokeWidth: 1.5,
     opacity: 1,
   });
-  const pageObjects = useMemo(
-    () => session.objects.filter((object) => object.pageIndex === pageIndex),
-    [pageIndex, session.objects],
-  );
-  const pageSelectedIds = useMemo(
-    () => selectedIdsOnPage(session.objects, session.selectedIds, pageIndex),
-    [pageIndex, session.objects, session.selectedIds],
-  );
-  const canAlign = useMemo(
-    () =>
-      !!layout &&
-      pageSelectedIds.some((id) => {
-        const object = pageObjects.find((candidate) => candidate.id === id);
-        return !!object && isAlignableObject(object);
-      }),
-    [layout, pageObjects, pageSelectedIds],
-  );
   const st = useSourceTextPage({
     objects: session.objects,
     path: sourcePath,
@@ -171,13 +167,83 @@ export function PdfEditorCanvas({
     pageIndex,
     sources: text.sources,
     active: tool === "editText",
+    inspect: true,
     duplicate: text.duplicatePage,
   });
-  const hasSourceChanges = st.objects.length > 0 || st.images.length > 0;
-  const textSig = previewSignature(st.objects, st.images);
+  const hasSourceChanges = !!st.hasLayerSlots || !!st.paint || st.objects.length > 0 || st.images.length > 0;
+  const model = st.pageText.page;
+  const viewKey = JSON.stringify([sourcePath, sourcePage]);
+  const [earlyView, setEarlyView] = useState<{ key: string; failed: boolean } | null>(null);
+  const early = earlyView?.key === viewKey ? earlyView : null;
+  const inspecting = !early && !model && !st.staleFingerprint && !st.problem && st.source?.status !== "error";
+  // Keep an early render on screen when analysis finishes. Only retry a large catalog
+  // as a compact extraction once the inspector has ruled out hidden PDF layers.
+  const keepLayers = (early && !early.failed) || (model?.hasOptionalContent ?? true);
+  const textSig = previewSignature(st.objects, st.images, st.paint?.artwork);
   const original = st.canShowOriginal && originalFor === textSig;
-  const toggleOriginal = () => setOriginalFor((at) => (at === textSig ? null : textSig));
-  const surfaceBytes = bytes && (original || !st.preview.bytes ? bytes : st.preview.bytes);
+  const [ordering, setOrdering] = useState(false);
+  const canvas = useSourceCanvas(st, session, tool === "select", original, textGuard, newObjectId, ordering);
+  const order = useMixedLayers(st, session, canvas, newObjectId, tool === "select", ordering, setOrdering);
+  const unified = order.layers.length > 0;
+  const rulesOnly = unified && canvas.blocks.length > 0 &&
+    order.layers.every((l) => l.native && !l.native.members?.length);
+  const { artwork } = canvas;
+  useLayoutEffect(() => {
+    // The current page can change without a toolbar action (navigation, redo).
+    if ((st.paint || st.hasLayerSlots) && tool === "redact") setTool("select");
+    if (artwork.active) {
+      setEditingTextId(null);
+      setColorPick(null);
+    }
+  }, [tool, st.paint, st.hasLayerSlots, artwork.active]);
+  const { protectedObject, protectedKey, isHidden } = canvas.view;
+  const pageObjects = useMemo(
+    () => session.objects.filter((o) => o.pageIndex === pageIndex && o.kind !== "sourcePaint").map((o) =>
+      protectedObject(o) && !o.locked ? { ...o, locked: true } : o),
+    [pageIndex, session.objects, protectedObject],
+  );
+  const pageSelectedIds = useMemo(() => {
+    const ids = selectedIdsOnPage(session.objects, session.selectedIds, pageIndex);
+    return pageObjects.some((o) => protectedObject(o) && ids.includes(o.id)) ? [] : ids;
+  }, [pageObjects, pageIndex, session.objects, session.selectedIds, protectedObject]);
+  const canAlign = !!layout && pageObjects.some((o) => pageSelectedIds.includes(o.id) && isAlignableObject(o));
+  const stack = useMemo(() => layerStack(pageObjects, session.document.groups, isHidden),
+    [pageObjects, session.document.groups, isHidden]);
+  useLayoutEffect(() => {
+    if (editingTextId && protectedKey(addedKey(editingTextId))) setEditingTextId(null);
+  }, [editingTextId, protectedKey]);
+  const paragraphRequest = useRef<{ runId: string; viewKey: string; pageIndex: number; hit?: Point } | null>(null);
+  const openParagraph = useCallback((runId: string, hit?: Point) => {
+    paragraphRequest.current = { runId, viewKey, pageIndex, hit };
+    setOriginalFor(null);
+    setTool("select");
+  }, [viewKey, pageIndex]);
+  useLayoutEffect(() => {
+    const request = paragraphRequest.current;
+    if (!request || tool !== "select") return;
+    paragraphRequest.current = null;
+    if (request.viewKey !== viewKey || request.pageIndex !== pageIndex) return;
+    const block = canvas.blocks.find((b) => b.kind === "text" &&
+      b.lines.some(({ run }) => run.id === request.runId));
+    if (block) canvas.edit(block, undefined, request.hit, request.runId);
+  }, [canvas, tool, viewKey, pageIndex]);
+  const arranging = tool === "select" && !original && canvas.chosen.length > 0;
+  const mixed = arranging && canvas.selected.length > 0 && canvas.selected.length < canvas.chosen.length;
+  const toggleOriginal = useCallback(() => {
+    if (!canvas.frozen) setOriginalFor((at) => (at === textSig ? null : textSig));
+  }, [canvas.frozen, textSig]);
+  const live = canvas.projection.display ?? canvas.live;
+  const displayedPreview = order.proof?.bytes ?? canvas.projection.retained ?? (live ? live.bytes : st.preview.bytes);
+  const surfaceBytes = bytes && (original || !displayedPreview ? bytes : displayedPreview);
+  // Both hit layers must wait for the same pixels that PageSurface will
+  // paint, including ordered artwork and temporary hidden-layer projections.
+  const waiting = artwork.pending || canvas.pending || order.refreshing || canvas.projection.pending ||
+    st.preview.status === "pending";
+  const target = order.error || canvas.error || canvas.projection.error ||
+    st.preview.status === "error" || st.preview.status === "unavailable"
+    ? undefined : waiting ? null : surfaceBytes ?? undefined;
+  const overlayLayout = useMemo(() => layout && { ...layout, target }, [layout, target]);
+  const pageError = order.error || (!canvas.draft && !artwork.active && canvas.error);
 
   useEffect(() => {
     setEditingTextId(null);
@@ -196,11 +262,16 @@ export function PdfEditorCanvas({
   };
 
   const requestTool = async (next: EditorTool) => {
+    if ((st.paint || st.hasLayerSlots) && next === "redact") {
+      toast({ title: "Save and reopen the PDF before redacting this page." });
+      return;
+    }
     if (next !== tool && (await finishTextEdit())) setTool(next);
   };
 
   /** Switch to Edit text and focus (or open) one line, from the sidebar or inspector. */
   const showTextLine = (runId: string, open: boolean) => {
+    if (canvas.frozen || protectedKey(runId)) return;
     setTool("editText");
     setTextRequest((r) => ({ runId, open, tick: (r?.tick ?? 0) + 1 }));
   };
@@ -239,10 +310,17 @@ export function PdfEditorCanvas({
     setLoadError(null);
     setBytes(null);
     setLayout(null);
-    pagePdf(sourcePath, sourcePage)
+    if (inspecting) {
+      // Most inspections finish quickly. On large documents start rendering independently
+      // and preserve the catalog so even hidden vector-only layers stay hidden.
+      const timer = setTimeout(() => setEarlyView({ key: viewKey, failed: false }), 150);
+      return () => clearTimeout(timer);
+    }
+    pagePdf(sourcePath, sourcePage, keepLayers)
       .then((b64) => {
         if (!active) return;
         if (!b64) {
+          if (keepLayers) setEarlyView({ key: viewKey, failed: true });
           setLoadError("Could not open this page.");
           setLoading(false);
           return;
@@ -261,7 +339,7 @@ export function PdfEditorCanvas({
     return () => {
       active = false;
     };
-  }, [sourcePath, sourcePage]);
+  }, [sourcePath, sourcePage, viewKey, keepLayers, inspecting]);
 
   useEffect(() => {
     let active = true;
@@ -293,12 +371,16 @@ export function PdfEditorCanvas({
     if (next !== pageIndex && (await finishTextEdit())) onPageChange(next);
   };
 
+  const insertion = useRef(0);
+  useLayoutEffect(() => () => { insertion.current++; }, [pageIndex, sourcePath, sourcePage]);
   const placeImage = async (atCss?: { x: number; y: number }) => {
     if (!layout) return;
+    const ticket = ++insertion.current;
     try {
       const path = await pickImageFile();
-      if (!path) return;
+      if (!path || ticket !== insertion.current) return;
       const preview = await previewImage(path);
+      if (ticket !== insertion.current) return;
       const rect = placeImagePdfRect(
         layout.geometry,
         layout.cssWidth,
@@ -307,42 +389,95 @@ export function PdfEditorCanvas({
         preview.height,
         atCss,
       );
-      session.addImage(pageIndex, rect, path, preview.dataUrl);
+      canvas.clear();
+      session.addImage(pageIndex, rect, path, preview.dataUrl, preview.sha256);
       setTool("select");
     } catch (e) {
+      if (ticket !== insertion.current) return;
       const err = toAppError(e);
       toast({ title: err.title, description: err.message, variant: "error" });
     }
   };
 
-  const copySelection = useCallback(() => {
-    const activeIds = new Set(selectedIdsOnPage(session.objects, session.selectedIds, pageIndex));
-    // Text changes and image moves are never copied (one per line/occurrence, locked to it).
-    const sel = session.objects.filter(
-      (object) =>
-        activeIds.has(object.id) && object.kind !== "sourceText" && object.kind !== "sourceImage",
-    );
-    if (sel.length === 0) return false;
-    clipboardRef.current = sel.map(cloneObject);
-    pasteGen.current = 1;
-    setCanPaste(true);
-    return true;
-  }, [pageIndex, session.objects, session.selectedIds]);
+  const copiedSelection = useMemo(() => {
+    if (!layout || layout.geometry.pageIndex !== pageIndex || artwork.active || original ||
+        canvas.frozen || mixed || !pageSelectedIds.length) return null;
+    const ids = new Set(pageSelectedIds);
+    const objects = session.objects.filter((o) => ids.has(o.id) && o.pageIndex === pageIndex);
+    if (objects.length !== ids.size || objects.some(protectedObject)) return null;
+    return copyOverlays(objects, layout.geometry, session.document.groups);
+  }, [pageSelectedIds, layout, pageIndex, session.objects, session.document.groups,
+    artwork.active, original, canvas.frozen, mixed, protectedObject]);
+
+  const copyEpoch = useRef(0);
+  const [copying, setCopying] = useState(false);
+  const selectionKey = JSON.stringify(artwork.active ? artwork.selection : canvas.keys);
+  useLayoutEffect(() => {
+    setCopying(false);
+    return () => { copyEpoch.current++; };
+  }, [viewKey, pageIndex, st.fingerprint, original, tool, artwork.active, selectionKey, session.document, canvas.frozen]);
+  const canCopy = !!copiedSelection || !!(canvas.copyPlan && st.fingerprint && layout &&
+    layout.geometry.pageIndex === pageIndex && !copying);
+
+  const placeCopy = useCallback((clip: OverlayClipboard, duplicate = false) => {
+    if (!layout || layout.geometry.pageIndex !== pageIndex || original || canvas.frozen) return;
+    const generation = duplicate ? 1 : (pasteGen.current.get(pageIndex) ?? 0) + 1;
+    const pasted = pasteOverlays(clip, layout.geometry, newObjectId, generation);
+    if (!pasted) {
+      toast({ title: "Cannot paste here", description: "The entire selection must fit on the destination page.", variant: "error" });
+      return;
+    }
+    if (!withinVectorBudget(session.objects, pasted.objects)) {
+      toast({ title: "Too many vector details", description: "Copy fewer paths or simplify this selection.", variant: "error" });
+      return;
+    }
+    if (artwork.active) artwork.setActive(false);
+    canvas.clear();
+    setTool("select");
+    if (!duplicate) pasteGen.current.set(pageIndex, generation);
+    session.addMany(pasted.objects, pasted.groups);
+    rootRef.current?.focus({ preventScroll: true });
+  }, [session, pageIndex, layout, original, canvas.frozen, canvas.clear, artwork, toast]);
 
   const pasteClipboard = useCallback(() => {
-    if (clipboardRef.current.length === 0) return;
-    const n = pasteGen.current++;
-    const dx = PASTE_NUDGE * n;
-    const dy = -PASTE_NUDGE * n;
-    session.addMany(
-      clipboardRef.current.map((o) => {
-        const next = offsetObject(o, dx, dy);
-        next.id = newObjectId();
-        next.pageIndex = pageIndex;
-        return next;
-      }),
-    );
-  }, [session, pageIndex]);
+    if (!copying && clipboardRef.current) placeCopy(clipboardRef.current);
+  }, [copying, placeCopy]);
+
+  const copySelection = useCallback(async (duplicate = false) => {
+    if (!canCopy || !layout) return;
+    const ticket = ++copyEpoch.current;
+    const current = () => copyEpoch.current === ticket;
+    const accept = (clip: OverlayClipboard) => {
+      if (duplicate) return placeCopy(clip, true);
+      clipboardRef.current = clip;
+      pasteGen.current.clear();
+      setCanPaste(true);
+    };
+    if (copiedSelection) return accept(copiedSelection);
+    const plan = canvas.copyPlan, fingerprint = st.fingerprint;
+    if (!plan || !fingerprint) return;
+    if (!duplicate) {
+      clipboardRef.current = null;
+      setCanPaste(false);
+    }
+    setCopying(true);
+    try {
+      const clip = await materializeArtwork(plan, layout.geometry, {
+        measure: measureCopiedText, preview: previewImage, current,
+        extract: (locator) => copyPdfPicture(st.path, fingerprint, st.sourcePageIndex, locator),
+      });
+      if (!current()) return;
+      if (!clip) throw new Error("This selection cannot be copied intact.");
+      accept(clip);
+      if (plan.lines.length) toast({ title: "Copied as editable layers", description: "New text boxes use the editor font." });
+    } catch (error) {
+      if (!current()) return;
+      toast({ title: "Cannot copy this selection", variant: "error",
+        description: error instanceof Error ? error.message : toAppError(error).message });
+    } finally {
+      if (current()) setCopying(false);
+    }
+  }, [canCopy, layout, copiedSelection, placeCopy, canvas.copyPlan, st.fingerprint, st.path, st.sourcePageIndex, toast]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -355,6 +490,51 @@ export function PdfEditorCanvas({
       }
 
       const mod = e.metaKey || e.ctrlKey;
+      if (canvas.frozen) {
+        if (e.key === "Escape") canvas.cancel();
+        if (canvas.crop && e.key === "Enter" && !t?.closest?.("button")) {
+          e.preventDefault();
+          if (!e.repeat) void canvas.finish();
+        }
+        return;
+      }
+      if (artwork.active && e.key === "Escape") {
+        if (artwork.selected) artwork.select(null);
+        else artwork.setActive(false);
+        return;
+      }
+      if (artwork.active && mod && e.key.toLowerCase() === "g" && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) artwork.group?.(e.shiftKey);
+        return;
+      }
+      if (artwork.active && (!mod || !/^[zycdv]$/i.test(e.key))) return;
+      if (arranging && canvas.picture && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        if (!e.repeat) void canvas.removePicture();
+        return;
+      }
+      if (arranging && mod && e.key.toLowerCase() === "g" && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) canvas.group(e.shiftKey);
+        return;
+      }
+      if (arranging && layout && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) {
+        e.preventDefault();
+        void canvas.nudge(canvas.chosen, e.key, e.shiftKey ? 10 : 1, layout.geometry);
+        return;
+      }
+      // Copy/delete of a mixed selection must never silently affect just the added objects.
+      if (mixed && ((!canCopy && mod && /^(c|d)$/i.test(e.key)) || e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        return;
+      }
+      if (arranging && e.key === "Escape") {
+        e.preventDefault();
+        canvas.pick([]);
+        root.focus({ preventScroll: true });
+        return;
+      }
       const shortcut = t?.closest?.(".st-editor, .st-popover") ? null : editorShortcut(e, st.canShowOriginal);
       if (shortcut) {
         e.preventDefault();
@@ -373,19 +553,21 @@ export function PdfEditorCanvas({
         return;
       }
       if (mod && e.key.toLowerCase() === "c") {
-        if (copySelection()) e.preventDefault();
+        if (!canCopy) return;
+        e.preventDefault();
+        if (!e.repeat) void copySelection();
         return;
       }
       if (mod && e.key.toLowerCase() === "v") {
-        if (clipboardRef.current.length === 0) return;
+        if (!clipboardRef.current) return;
         e.preventDefault();
         pasteClipboard();
         return;
       }
       if (mod && e.key.toLowerCase() === "d") {
-        if (pageSelectedIds.length === 0) return;
+        if (!canCopy) return;
         e.preventDefault();
-        if (copySelection()) pasteClipboard();
+        if (!e.repeat) void copySelection(true);
         return;
       }
       // The Edit text layer owns arrows, Enter, Delete and Esc while it has focus.
@@ -401,6 +583,7 @@ export function PdfEditorCanvas({
           return;
         }
         session.clearSelection();
+        canvas.clear();
         setEditingTextId(null);
         return;
       }
@@ -428,7 +611,8 @@ export function PdfEditorCanvas({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [session, colorPick, copySelection, pageIndex, pageSelectedIds, pasteClipboard, shapeOpen, st.canShowOriginal, requestTool]);
+  }, [session, colorPick, canCopy, copySelection, pageIndex, pageSelectedIds, pasteClipboard, shapeOpen,
+    st.canShowOriginal, requestTool, toggleOriginal, canvas, arranging, layout, mixed]);
 
   useEffect(() => {
     const stopSpacePan = () => {
@@ -464,15 +648,19 @@ export function PdfEditorCanvas({
     };
   }, []);
 
-  const selected = pageObjects.find((object) => object.id === pageSelectedIds[0]) ?? null;
+  const selected = mixed ? null : pageObjects.find((object) => object.id === pageSelectedIds[0]) ?? null;
+  const layer = selected && stack.get(selected.id);
   const layerObjects = pageObjects.filter(
-    (object) => object.kind !== "sourceText" && object.kind !== "sourceImage",
+    (object) => object.kind !== "sourceText" && object.kind !== "sourceImage" && (!unified || !isStackable(object)),
   );
   const panMode = !colorPick && (tool === "hand" || spacePan);
+  const nodes = useVectorNodes(tool === "select" && !original && !mixed && !colorPick &&
+    (!canvas.frozen || artwork.pending) && (artwork.active || (pageSelectedIds.length === 1 && !canvas.canUngroup))
+      ? nodeTarget(artwork, selected, session.objects, session.updateObject) : null, layout);
 
   const onStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     // The inline editor and the reason popover keep their own focus.
-    if (!(e.target instanceof Element && e.target.closest(".st-editor, .st-popover"))) rootRef.current?.focus({ preventScroll: true });
+    if (!inSourceText(e.target)) rootRef.current?.focus({ preventScroll: true });
     if (!panMode) return;
     if (e.button !== 0) return;
     const el = stageRef.current;
@@ -531,8 +719,15 @@ export function PdfEditorCanvas({
     applyPickedColor(rgbToHex(data[0], data[1], data[2]));
   };
 
+  const actions = useCanvasActions({
+    canvas, layout, order, session, stack, page: viewKey, hasLayerSlots: !!st.hasLayerSlots,
+    enabled: tool === "select" && !panMode && !colorPick && !editingTextId && !nodes.active && !loading,
+    canCopy, canPaste: canPaste && !copying && layout?.geometry.pageIndex === pageIndex,
+    copy: copySelection, paste: pasteClipboard, editText: setEditingTextId,
+  });
   return (
-    <div className="pdf-editor" ref={rootRef} tabIndex={0}>
+    <div className="pdf-editor" ref={rootRef} tabIndex={0} {...actions.events}>
+      {actions.menu}
       {tool === "redact" && (
         <div className="pdf-editor__redact-note">
           <Alert variant="info">
@@ -555,20 +750,23 @@ export function PdfEditorCanvas({
           void requestTool(id);
         }}
         history={{
-          canUndo: session.canUndo,
-          canRedo: session.canRedo,
+          canUndo: session.canUndo && !canvas.frozen,
+          canRedo: session.canRedo && !canvas.frozen,
           onUndo: session.undo,
           onRedo: session.redo,
-          canCopy: pageSelectedIds.length > 0,
+          canCopy,
           onCopy: () => void copySelection(),
-          canPaste,
+          onDuplicate: () => void copySelection(true),
+          canPaste: canPaste && !copying && !canvas.frozen && !original && layout?.geometry.pageIndex === pageIndex,
           onPaste: pasteClipboard,
         }}
-        showOriginal={{ visible: st.canShowOriginal, pressed: original, onToggle: toggleOriginal }}
+        showOriginal={{ visible: st.canShowOriginal && !canvas.frozen, pressed: original, onToggle: toggleOriginal }}
         align={{
-          canAlign,
+          canAlign: !artwork.active && !canvas.frozen && (arranging ? !!layout && !canvas.blocked : canAlign),
           onAlign: (command) => {
-            if (layout) session.alignSelected(command, pageIndex, layout.geometry);
+            if (!layout) return;
+            if (arranging) void canvas.arrange(command, layout.geometry);
+            else session.alignSelected(command, pageIndex, layout.geometry);
           },
         }}
         zoom={zoom}
@@ -580,17 +778,48 @@ export function PdfEditorCanvas({
 
       <div className="pdf-editor__body">
         <aside className="pdf-editor__sidebar">
-          <div className="pdf-editor__sidebar-title">Objects</div>
-          <ObjectList
-            objects={pageObjects.filter((o) => o.kind !== "sourceImage")}
-            selectedIds={pageSelectedIds}
-            onSelect={(ids) => {
-              session.select(ids);
-              const picked = ids.length === 1 ? pageObjects.find((o) => o.id === ids[0]) : undefined;
-              if (picked?.kind === "sourceText") showTextLine(picked.runId, false);
-            }}
-            onDelete={session.remove}
-          />
+          {nodes.inspector}
+          {tool === "select" && !canvas.draft && !canvas.crop &&
+            <>
+              {rulesOnly && <div className="sc-modes studio-views" role="group" aria-label="Layer view">
+                <button type="button" aria-pressed={!artwork.active} disabled={canvas.frozen}
+                  onClick={() => artwork.setActive(false)}>Content</button>
+                <button type="button" aria-pressed={artwork.active} disabled={canvas.frozen || !!artwork.blocker}
+                  title={artwork.blocker} onClick={() => artwork.setActive(true)}>Artwork ({order.layers.length})</button>
+              </div>}
+              {unified && (!rulesOnly || artwork.active) && <MixedLayerPanel order={order} canvas={canvas} session={session} pageIndex={pageIndex} />}
+              <NativePaintPanel tabbed={rulesOnly} unified={unified} paint={artwork} layout={layout} />
+            </>}
+          {tool === "select" && !artwork.active && (
+            <SourceLayers unified={unified && !rulesOnly} key={`${sourcePath}:${pageIndex}`} canvas={canvas} page={st} layout={layout}
+              sheet={pageCanvasRef.current?.parentElement} onLine={(id) => showTextLine(id, true)} />
+          )}
+          {!artwork.active && (tool !== "select" || (!canvas.draft && layerObjects.length > 0)) && <>
+            <div className="pdf-editor__sidebar-title">{unified ? "Annotations & links" : tool === "select" ? "Added objects" : "Objects"}</div>
+            <fieldset className="sc-overlays" disabled={canvas.frozen || original}>
+              <ObjectList
+                objects={tool === "select" ? layerObjects : pageObjects.filter((o) => o.kind !== "sourceImage" &&
+                  !(o.kind === "sourceText" && protectedObject(o)))}
+                groups={session.document.groups}
+                isHidden={isHidden}
+                renderActions={tool === "select" ? (o) => <LayerActions canvas={canvas} itemKey={addedKey(o.id)}
+                  label={o.kind === "text" ? o.content || "text" : o.kind} /> : undefined}
+                onPlace={tool === "select" && !original && !canvas.frozen ? session.placeLayer : undefined}
+                selectedIds={pageSelectedIds}
+                onPick={tool === "select" && !original ? (id, add) => canvas.toggle(addedKey(id), add) : undefined}
+                hideDelete={mixed || canvas.canUngroup}
+                onSelect={(ids) => {
+                  canvas.clear();
+                  session.select(ids);
+                  const picked = ids.length === 1 ? pageObjects.find((o) => o.id === ids[0]) : undefined;
+                  if (picked?.kind === "sourceText") showTextLine(picked.runId, false);
+                }}
+                onDelete={(ids) => {
+                  if (!pageObjects.some((o) => ids.includes(o.id) && protectedObject(o))) session.remove(ids);
+                }}
+              />
+            </fieldset>
+          </>}
           {leftovers.filter((a) => a.pageIndex === sourcePage - 1).length > 0 && (
             <div className="pdf-editor__leftovers" style={{ marginTop: 12 }}>
               <div className="pdf-editor__sidebar-title">Existing annotations</div>
@@ -607,28 +836,26 @@ export function PdfEditorCanvas({
               </ul>
             </div>
           )}
-          <label className="field__label" style={{ marginTop: 10 }}>
-            Annot author
-          </label>
-          <input
-            className="input"
-            type="text"
-            value={markupAuthor}
-            placeholder="Author"
-            onChange={(e) => setMarkupAuthor(e.target.value)}
-          />
-          {selected && pageSelectedIds.length > 1 && (
+          {["note", "highlight", "underline", "strikeout", "markupInk"].includes(tool) && (
+            <label className="field__label" style={{ marginTop: 10 }}>
+              Annotation author
+              <input className="input" type="text" value={markupAuthor} placeholder="Author"
+                onChange={(e) => setMarkupAuthor(e.target.value)} />
+            </label>
+          )}
+          {!artwork.active && selected && pageSelectedIds.length > 1 && (
             <div className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
               {pageSelectedIds.length} selected — drag to move together
             </div>
           )}
-          {selected && pageSelectedIds.length === 1 && (
+          {!artwork.active && selected && pageSelectedIds.length === 1 && !canvas.frozen && !mixed && !canvas.canUngroup && (
             <ObjectInspector
               obj={selected}
+              hideSize={canvas.picture?.kind === "placed"}
               picking={colorPick}
               pageCount={pageCount}
-              layerIndex={layerObjects.findIndex((object) => object.id === selected.id) + 1}
-              layerCount={layerObjects.length}
+              layerIndex={layer?.rank ?? 0}
+              layerCount={layer?.count ?? 0}
               onChange={(patch) => {
                 session.updateObject(selected.id, patch);
                 if (isClosedShapeObject(selected)) {
@@ -639,7 +866,7 @@ export function PdfEditorCanvas({
                 setColorPick((cur) => (cur === target ? null : target));
                 setPickCursor(null);
               }}
-              onReorder={(dir) => session.reorder(selected.id, dir)}
+              onReorder={!unified && !st.hasLayerSlots && layer?.movable && !original ? (dir) => session.reorder(selected.id, dir) : undefined}
               sourceText={
                 selected.kind === "sourceText"
                   ? {
@@ -655,6 +882,13 @@ export function PdfEditorCanvas({
         </aside>
 
         <div className="pdf-editor__main">
+          {actions.quick}
+          {pageError ? <div className="sc-error sc-check--floating" role="alert">{pageError}</div> :
+            (canvas.pending || (order.refreshing && !ordering)) && (
+            <div className="sc-check sc-check--floating" role="status">
+              <Spinner />{canvas.pending ? "Checking PDF changes…" : "Updating layer preview…"}
+            </div>
+          )}
           <SourceTextBanners
             page={st}
             onRemoveStale={(fingerprint) => {
@@ -699,7 +933,9 @@ export function PdfEditorCanvas({
                   fitWidth={fitWidth}
                   pageIndex={pageIndex}
                   canvasRef={pageCanvasRef}
-                  onLayout={setLayout}
+                  onLayout={(next) => setLayout({
+                    ...next, baked: next.painted === order.proof?.bytes ? order.proof?.ids : undefined,
+                  })}
                   onFail={(reason) => setLoadError(reason ?? "Could not render this page.")}
                 />
                 {layout && onFormChange && (
@@ -711,19 +947,26 @@ export function PdfEditorCanvas({
                     onChange={onFormChange}
                   />
                 )}
-                {layout && (
+                {overlayLayout && layout && (
                   <EditorOverlay
-                    layout={layout}
-                    objects={pageObjects}
-                    selectedIds={pageSelectedIds}
+                    artwork={!nodes.active && <NativePaintLayer paint={artwork} layout={overlayLayout} inert={panMode || !!colorPick}
+                      directLines={tool === "select" && !original && !canvas.frozen && !editingTextId}
+                      surface={pageCanvasRef.current} proof={canvas.gesturePreview.display?.bytes} />}
+                    baked={layout.baked}
+                    layout={overlayLayout}
+                    objects={original ? pageObjects : pageObjects.filter((o) => !isHidden(o))}
+                    selectedIds={nodes.active ? [] : pageSelectedIds}
                     pageIndex={pageIndex}
-                    tool={panMode ? "hand" : tool}
+                    tool={panMode || artwork.active || canvas.frozen ? "hand" : tool}
                     createStyle={lastShapeStyle.current}
                     pickColor={!!colorPick}
                     onPickColor={samplePageColor}
                     onPickHover={colorPick ? (p) => setPickCursor(p) : undefined}
-                    onSelect={session.select}
-                    onClearSelection={session.clearSelection}
+                    onSelect={(ids) => { canvas.clear(); session.select(ids); }}
+                    onClearSelection={() => { canvas.clear(); session.clearSelection(); }}
+                    canvas={tool === "select" && !artwork.active && !original && !panMode && !colorPick ? canvas : undefined}
+                    surface={pageCanvasRef.current}
+                    onLeave={() => rootRef.current?.focus({ preventScroll: true })}
                     onBeginGesture={session.beginGesture}
                     onEndGesture={session.endGesture}
                     onUpdateRect={session.updateRect}
@@ -747,18 +990,11 @@ export function PdfEditorCanvas({
                     onActivateText={(id) => setEditingTextId(id)}
                   />
                 )}
-                {layout && tool === "select" && (
-                  <SourceImageLayer
-                    key={`si:${pageIndex}:${sourcePath}:${sourcePage}`}
-                    page={st}
-                    layout={layout}
-                    session={session}
-                    inert={panMode}
-                    onLeave={() => rootRef.current?.focus({ preventScroll: true })}
-                  />
-                )}
+                {!panMode && nodes.layer}
+                {layout && tool === "select" && <PictureCropOverlay canvas={canvas} layout={layout} />}
                 {layout && tool === "editText" && (
                   <SourceTextMode
+                    isLayerLocked={protectedKey}
                     key={`${pageIndex}:${sourcePath}:${sourcePage}`}
                     page={st}
                     layout={layout}
@@ -770,9 +1006,10 @@ export function PdfEditorCanvas({
                     onRequestHandled={() => setTextRequest(null)}
                     onLeave={() => rootRef.current?.focus({ preventScroll: true })}
                     onAddTextHere={addTextHere}
+                    onEditParagraph={openParagraph}
                   />
                 )}
-                {layout && <PreviewStatusChip page={st} showOriginal={original} />}
+                {layout && !canvas.draft && <PreviewStatusChip page={st} showOriginal={original} />}
                 {editingTextId && layout && (
                   <TextEditor
                     obj={pageObjects.find((object) => object.id === editingTextId)}

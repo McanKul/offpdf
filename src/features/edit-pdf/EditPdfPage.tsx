@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ToolPage, ToolSection } from "@/components/tools/ToolPage";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import "./PdfStudio.css";
+import { ToolPage } from "@/components/tools/ToolPage";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Icon } from "@/components/ui/Icon";
@@ -91,7 +92,7 @@ export function EditPdfPage() {
   const textGuard = useRef<OpenTextEdit | null>(null);
   const [saveAfterTextEdit, setSaveAfterTextEdit] = useState(false);
   const sourceChangeCount = doc.objects.filter(
-    (o) => o.kind === "sourceText" || o.kind === "sourceImage",
+    (o) => o.kind === "sourceText",
   ).length;
 
   // A file that left the workspace no longer needs its Edit text snapshot.
@@ -108,7 +109,7 @@ export function EditPdfPage() {
     if (jobError?.code !== "STALE") return;
     const paths = new Set<string>();
     for (const o of doc.objects) {
-      const ref = o.kind === "sourceText" || o.kind === "sourceImage" ? refs[o.pageIndex] : undefined;
+      const ref = o.kind === "sourceText" || o.kind === "sourceImage" || o.kind === "sourcePaint" || !!o.layerSlot ? refs[o.pageIndex] : undefined;
       if (ref) paths.add(ref.path);
     }
     for (const path of paths) void reopenTextSource(path);
@@ -262,6 +263,10 @@ export function EditPdfPage() {
   };
 
   const onBeforeRemove = async (index: number) => {
+    if (textGuard.current?.isEditing()) {
+      toast({ title: "Finish or cancel the current edit before removing a file.", variant: "error" });
+      return false;
+    }
     const nextKeys = pageKeysForFiles(files.filter((_, i) => i !== index));
     const plan = planKeyRebind(session.document, session.past, session.future, pageKeys, nextKeys);
     if (!plan || !rebindNeedsConfirm(plan)) return true;
@@ -279,9 +284,17 @@ export function EditPdfPage() {
   const canSaveEdits = doc.objects.length > 0 || formDirty || (flattenForm && formFields.length > 0);
 
   const start = async () => {
+    if (textGuard.current?.revealForSave) {
+      textGuard.current.revealForSave();
+      setPanel(null);
+      return toast({ title: "Hidden layers are included in the PDF. Review the full page, then save again." });
+    }
     // Clicking Save also commits an open line edit; wait for it and save again with it included.
     const openEdit = await finishOpenTextEdit(textGuard.current);
-    if (openEdit === "blocked") return toast({ title: UI.navBlocked, variant: "error" });
+    if (openEdit === "blocked") {
+      setPanel(null);
+      return toast({ title: UI.navBlocked, variant: "error" });
+    }
     if (openEdit === "finished") return setSaveAfterTextEdit(true);
     if (refs.length === 0) return toast({ title: "Add a PDF first", variant: "error" });
     if (!hydrateReady) return toast({ title: "Still reading links from the PDF", variant: "error" });
@@ -315,6 +328,7 @@ export function EditPdfPage() {
       new Set(hydrateErrors.current.keys()),
     );
     const values = formDirty || flattenForm ? formPayload : [];
+    setPanel("result");
     await job.run(
       (id) =>
         editPdfOverlays(
@@ -342,94 +356,119 @@ export function EditPdfPage() {
 
   const canStart = !job.isBusy && inTauri && hydrateReady;
 
-  return (
-    <ToolPage tool={tool}>
-      <ToolSection label="Documents">
-        <WorkspaceFilePicker selectable={false} onBeforeRemove={onBeforeRemove} />
-        {files.length > 0 && (
-          <div className="mt">
-            <LargeFileWarning files={files} />
-          </div>
-        )}
-      </ToolSection>
+  const [panel, setPanel] = useState<"files" | "save" | "result" | null>(null);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const workspace = useRef<HTMLDivElement>(null);
+  const editing = editCanvas === "edit" && !!current;
+  // Entry can happen after a drop, the native picker, or from a scrolled Home.
+  // Only reset on entry. Re-renders and page changes must not move the viewport.
+  useLayoutEffect(() => {
+    if (!editing) { closePanel(); return; }
+    const root = workspace.current;
+    const scroll = root?.closest(".content");
+    if (scroll) scroll.scrollTop = 0;
+    root?.querySelector<HTMLElement>(".pdf-editor")?.focus({ preventScroll: true });
+  }, [editing, closePanel]);
 
-      <ToolSection label="Output">
-        <div className="col">
-          <Input label="File name" value={name} onChange={(e) => setName(e.target.value)} placeholder="edited.pdf" />
-          <OutputFolderPicker value={folder} onChange={setFolder} />
-          {formFields.length > 0 && (
-            <label className="row" style={{ gap: 8, alignItems: "center", fontSize: 13.5 }}>
-              <input
-                type="checkbox"
-                checked={flattenForm}
-                onChange={(e) => {
-                  setFlattenForm(e.target.checked);
-                  if (!e.target.checked) setFlattenAnnotations(false);
-                }}
-              />
-              Flatten form fields (widgets become page content)
-            </label>
-          )}
-          <label className="field__label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input
-              type="checkbox"
-              checked={flattenAnnotations}
-              onChange={(e) => {
-                setFlattenAnnotations(e.target.checked);
-                if (e.target.checked && formFields.length > 0) setFlattenForm(true);
-              }}
-            />
-            Flatten annotations{formFields.length > 0 ? " (includes form fields)" : ""}
-          </label>
-          {sourceChangeCount > 0 && <Alert variant="info">{UI.outputAlert}</Alert>}
-          {doc.objects.some((o) => o.kind === "redact") && (
-            <Alert variant="info">
-              Pages with a redaction become images. Text on those pages will not stay selectable.
-              Annotations, form values, and attachments are not stripped — Save warns if they may
-              still hold data.
-            </Alert>
-          )}
-          <div className="row">
-            <Button variant="primary" size="lg" onClick={start} disabled={!canStart} loading={job.isBusy} leftIcon={<Icon name="fileText" size={18} />}>
-              Save PDF
-            </Button>
-          </div>
-        </div>
-      </ToolSection>
-
-      <JobStatus job={job} />
-
-      {editCanvas === "edit" && refs.length > 0 && (
-        <ToolSection label="Edit">
-          {formError && (
-            <Alert variant="warning">{formError}</Alert>
-          )}
-          <PdfEditorCanvas
-            sourcePath={current.path}
-            sourcePage={current.page}
-            pageIndex={viewIndex}
-            pageCount={refs.length}
-            session={session}
-            onPageChange={setPageIndex}
-            formFields={current.path === first?.path ? formFields : []}
-            formValues={formValues}
-            onFormChange={(name, value) => setFormValues((prev) => ({ ...prev, [name]: value }))}
-            text={{
-              sources: textSources,
-              fileName: current.fileName,
-              duplicatePage: refs.filter((r) => r.path === current.path && r.page === current.page).length > 1,
-              guardRef: textGuard,
+  const documents = <>
+    <WorkspaceFilePicker selectable={false} onBeforeRemove={onBeforeRemove} />
+    {files.length > 0 && <LargeFileWarning files={files} />}
+  </>;
+  const saveOptions = (
+    <div className="col">
+      <Input label="File name" value={name} onChange={(e) => setName(e.target.value)} placeholder="edited.pdf" />
+      <OutputFolderPicker value={folder} onChange={setFolder} />
+      {formFields.length > 0 && (
+        <label className="row" style={{ gap: 8, alignItems: "center", fontSize: 13.5 }}>
+          <input
+            type="checkbox"
+            checked={flattenForm}
+            onChange={(e) => {
+              setFlattenForm(e.target.checked);
+              if (!e.target.checked) setFlattenAnnotations(false);
             }}
           />
-        </ToolSection>
+          Flatten form fields (widgets become page content)
+        </label>
       )}
-
-      {editCanvas === "no-pages" && (
-        <ToolSection label="Edit">
-          <Alert variant="warning">This PDF is loaded but has no editable pages.</Alert>
-        </ToolSection>
+      <label className="field__label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <input
+          type="checkbox"
+          checked={flattenAnnotations}
+          onChange={(e) => {
+            setFlattenAnnotations(e.target.checked);
+            if (e.target.checked && formFields.length > 0) setFlattenForm(true);
+          }}
+        />
+        Flatten annotations{formFields.length > 0 ? " (includes form fields)" : ""}
+      </label>
+      {sourceChangeCount > 0 && <Alert variant="info">{UI.outputAlert}</Alert>}
+      {doc.objects.some((o) => o.kind === "redact") && (
+        <Alert variant="info">
+          Pages with a redaction become images. Text on those pages will not stay selectable.
+          Annotations, form values, and attachments are not stripped — Save warns if they may
+          still hold data.
+        </Alert>
       )}
+    </div>
+  );
 
+  return (
+    <div ref={workspace} className={editing ? "pdf-studio" : "pdf-start"}>
+      {!editing ? <ToolPage tool={tool}>
+        {documents}
+        {editCanvas === "no-pages" && <Alert variant="warning">This PDF is loaded but has no editable pages.</Alert>}
+        {!inTauri && <Alert variant="info">Open the desktop app to edit a local PDF.</Alert>}
+      </ToolPage> : <>
+        {!panel && <WorkspaceFilePicker dropOnly />}
+        <header className="pdf-studio__bar">
+          <h1><Icon name="pencil" size={17} /> PDF Canvas</h1>
+          <span className="pdf-studio__filename truncate" title={current.fileName}>{current.fileName}</span>
+          <Button size="sm" variant="secondary" onClick={() => setPanel("files")}
+            aria-haspopup="dialog" leftIcon={<Icon name="folder" size={15} />}>
+            Files ({files.length})
+          </Button>
+          <Button variant="primary" size="sm" aria-haspopup="dialog"
+            onClick={() => setPanel(job.isBusy ? "result" : "save")} leftIcon={<Icon name="fileText" size={15} />}>
+            {job.isBusy ? "Saving…" : "Save PDF"}
+          </Button>
+        </header>
+        {formError && <Alert variant="warning">{formError}</Alert>}
+        <PdfEditorCanvas
+          sourcePath={current.path}
+          sourcePage={current.page}
+          pageIndex={viewIndex}
+          pageCount={refs.length}
+          session={session}
+          onPageChange={setPageIndex}
+          formFields={current.path === first?.path ? formFields : []}
+          formValues={formValues}
+          onFormChange={(name, value) => setFormValues((prev) => ({ ...prev, [name]: value }))}
+          text={{
+            sources: textSources,
+            fileName: current.fileName,
+            duplicatePage: refs.filter((r) => r.path === current.path && r.page === current.page).length > 1,
+            guardRef: textGuard,
+          }}
+        />
+      </>}
+      <Modal open={editing && panel === "files" && !discardPrompt} title="Files in this PDF" wide
+        onClose={closePanel} footer={<Button variant="primary" onClick={closePanel}>Done</Button>}>
+        {documents}
+      </Modal>
+      <Modal open={editing && panel === "save" && !disk.isOpen} title="Save a copy" onClose={closePanel}
+        footer={<>
+          <Button onClick={closePanel}>Cancel</Button>
+          <Button variant="primary" onClick={start} disabled={!canStart} loading={job.isBusy}>
+            Save PDF
+          </Button>
+        </>}>
+        {saveOptions}
+      </Modal>
+      <Modal open={panel === "result"} title={job.isBusy ? "Saving PDF…" : "Save PDF"}
+        onClose={closePanel} footer={<Button onClick={closePanel}>Back to canvas</Button>}>
+        <JobStatus job={job} />
+      </Modal>
       {disk.modal}
       <Modal
         open={discardPrompt !== null}
@@ -455,7 +494,7 @@ export function EditPdfPage() {
           </p>
         )}
       </Modal>
-    </ToolPage>
+    </div>
   );
 }
 
