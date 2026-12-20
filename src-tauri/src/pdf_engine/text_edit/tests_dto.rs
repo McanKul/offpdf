@@ -53,6 +53,7 @@ fn page_sample() -> PageTextDto {
             0.0, 2.5, 8.0, 13.5, 19.0, 22.0, 27.5, 33.0, 35.75, 41.25, 46.75, 52.25, 57.75,
         ],
         editable: true,
+        move_only: false,
         reason: None,
         metrics: Some(RunMetricsDto {
             surface: vec!["f7-0".into(), "f9-0".into()],
@@ -102,6 +103,7 @@ fn page_sample() -> PageTextDto {
             0.0, 6.0, 8.5, 14.0, 19.5, 25.0, 31.0, 34.0, 36.5, 42.0, 48.0, 53.5, 57.0,
         ],
         editable: false,
+        move_only: false,
         reason: Some(TextReason::OptionalContent),
         metrics: None,
         style: None,
@@ -118,9 +120,15 @@ fn page_sample() -> PageTextDto {
         word_space: alphabet.contains(' '),
     };
     PageTextDto {
+        artwork: Vec::new(),
         fingerprint: "0123456789abcdef-4d2".into(),
         page_index: 0,
         page_reason: None,
+        has_optional_content: true,
+        layers: vec![super::dto::SourceLayerDto {
+            name: "Visible layer".into(),
+            members: vec![editable.id.clone()],
+        }],
         runs: vec![editable, refused],
         images: Vec::new(),
         fonts: vec![
@@ -263,6 +271,20 @@ fn contract() -> Value {
         "about": "One serialised sample of every Edit text DTO (Rust → TS) and of every input (TS → Rust). Written by src-tauri text_edit::tests_dto (DTO-01, OFFPDF_UPDATE_GOLDEN=1); the TS types in src/lib/types.ts must have exactly these keys.",
         "TextSourceInfo": ser(serde_json::to_value(&source)),
         "PageText": ser(serde_json::to_value(page_sample())),
+        "NativePaint": ser(serde_json::to_value(super::native_paint::NativePaintDto {
+            locator: "p1:sample:0:10-21".into(), kind: "rectangle".into(),
+            rect: RectDto { x: 12., y: 23., w: 45., h: 60. },
+            move_bounds: Some(RectDto { x: 10., y: 20., w: 120., h: 130. }),
+            fill: Some("#334455".into()), stroke: None, copy_fill: true, stack: "s1".into(), rank: 0,
+            copy_path: Some(super::native_paint::CopyPath {
+                path: crate::pdf_engine::edit_overlay::vector::VectorPath {
+                    commands: vec![vec![0., 0., 1.], vec![1., 1., 1.], vec![1., 1., 0.], vec![1., 0., 0.], vec![3.]],
+                    even_odd: false, line_cap: 0, line_join: 0, miter_limit: 10., dash: vec![], dash_offset: 0.,
+                },
+                stroke_width: None,
+            }),
+            members: vec![],
+        })),
         "TextPreview": ser(serde_json::to_value(preview_sample())),
         "TextEditIn": text_edit_in_sample(),
         "SourceTextObject": source_text_export_sample(),
@@ -441,6 +463,7 @@ fn letter_spacing_sent_back_unchanged_is_a_no_op() {
     let ctx = SnapshotContext::new(snapshot_from_bytes(&path, pdf, None).expect("snapshot"));
     let model = build_page_model(&ctx, 0, None).expect("model");
     let dto = crate::pdf_engine::text_edit::dto::page_text(
+        &ctx,
         &model,
         &classify_source_page(&ctx, &model, None),
     );

@@ -288,20 +288,22 @@ pub fn page_pdf_b64(
     app: &tauri::AppHandle,
     input: &str,
     page: u32,
+    keep_layers: bool,
 ) -> Result<Option<String>, AppError> {
     if !Path::new(input).is_file() {
         return Err(AppError::invalid_pdf(input));
     }
     let dir = page_cache_dir(&temp::root(app)?.join("pagepdf"), input)?;
-    let out = dir.join(format!("p{page}.pdf"));
+    // A normal extraction has no catalog. Never reuse it for a layered editor page.
+    let out = dir.join(if keep_layers { format!("oc-p{page}.pdf") } else { format!("p{page}.pdf") });
     let out_str = out.to_string_lossy().to_string();
 
     if !out.exists() {
         let mut cmd = Command::new(crate::pdf_engine::qpdf::resolve_qpdf(app));
         cmd.args([
-            "--empty",
+            if keep_layers { input } else { "--empty" },
             "--pages",
-            input,
+            if keep_layers { "." } else { input },
             &page.to_string(),
             "--",
             &out_str,

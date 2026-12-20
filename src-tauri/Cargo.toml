@@ -27,6 +27,8 @@ fs2 = "0.4"
 
 # Read/write PDF page boxes (used for cropping).
 lopdf = "0.34"
+# Fast, allocation-free byte searches during PDF preflight (already in the lockfile).
+memchr = "2"
 # Bounded Flate decoding and collision-resistant source identity for Edit text.
 flate2 = "1"
 sha2 = "0.10"
@@ -54,6 +56,20 @@ tauri-plugin-single-instance = "2"
 # By default Tauri uses custom protocols. Keep network features off.
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+# Every source and verified copy is fingerprinted and searched in full. Keep
+# those two inner loops fast even when the editor itself is built for debugging.
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.release.package.memchr]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
 
 [profile.release]
 panic = "abort"

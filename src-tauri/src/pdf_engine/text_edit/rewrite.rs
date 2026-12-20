@@ -15,8 +15,13 @@ mod bytes;
 mod cff_scale;
 mod diff;
 mod image;
+mod image_transform;
+pub(crate) use image_transform::placed_image_operators;
+pub(super) use image::image_span;
 mod layout;
 mod masks;
+mod overlap;
+mod rich;
 mod style;
 
 pub(crate) use style::letter_spacing_pt;
@@ -26,15 +31,18 @@ use crate::pdf_engine::text_edit::content::PageContent;
 use crate::pdf_engine::text_edit::context::SnapshotContext;
 use crate::pdf_engine::text_edit::fonts::{Code, FontModel, TypingSurface};
 use crate::pdf_engine::text_edit::lexer::Span;
-use crate::pdf_engine::text_edit::limits::EDITS_PER_PAGE_MAX;
+use crate::pdf_engine::text_edit::limits::{EDITS_PER_PAGE_MAX, MOVE_MAX_PT};
 use crate::pdf_engine::text_edit::reasons::{
     EditProblem, EditProblemCode, Face, ProblemCtx, TextWarningCode,
 };
 use crate::pdf_engine::text_edit::runs::PageModel;
+use super::device_fonts;
 use crate::pdf_engine::text_edit::state::Paint;
 use crate::pdf_engine::text_edit::verify;
 #[cfg(test)]
 pub(crate) use bytes::assemble_page_plan;
+#[cfg(test)]
+pub(crate) use bytes::rebuild_parts;
 
 use crate::pdf_engine::validate_output::ContentDigest;
 use std::collections::HashMap;
@@ -47,18 +55,40 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceTextStyleIn {
+    /// Clockwise quarter turns around the displaced baseline origin, always
+    /// relative to the original, unrotated source run.
+    pub turn: Option<u8>,
     pub size_pt: Option<f64>,
     pub face: Option<Face>,
     pub fill: Option<String>,
     pub letter_spacing_pt: Option<f64>,
+    /// Explicit opt-in for additional native baselines in a single source run.
+    /// A bare line feed is still invalid in ordinary single-line edits.
+    pub line_height_pt: Option<f64>,
+    /// Non-overlapping half-open ranges of Unicode scalars in the new text.
+    #[serde(default)]
+    pub spans: Vec<InlineStyle>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InlineStyle {
+    pub start: usize,
+    pub end: usize,
+    pub size_pt: Option<f64>,
+    pub fill: Option<String>,
+    pub font_key: Option<String>,
 }
 
 impl SourceTextStyleIn {
     pub fn is_empty(&self) -> bool {
-        self.size_pt.is_none()
+        self.turn.unwrap_or_default() == 0
+            && self.size_pt.is_none()
             && self.face.is_none()
             && self.fill.is_none()
             && self.letter_spacing_pt.is_none()
+            && self.line_height_pt.is_none()
+            && self.spans.is_empty()
     }
 }
 
@@ -89,7 +119,14 @@ pub struct TextEditIn {
     pub move_by: Option<MoveIn>,
 }
 
-/// A request to move one directly painted image occurrence on its page. The locator is the v2
+/// Absolute dimensions of an occurrence's bounding box in unrotated PDF points, not pixels.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+pub struct ImageSizeIn {
+    pub w: f64,
+    pub h: f64,
+}
+
+/// A request to place one directly painted image occurrence on its page. The locator is the v2
 /// occurrence id returned by `inspect_text_page` (`…:i:p{start}-{end}:{ordinal}`).
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,30 +134,65 @@ pub struct ImageEditIn {
     pub locator: String,
     #[serde(default, rename = "move")]
     pub move_by: MoveIn,
+    /// With no size, preserve the existing placement's dimensions exactly.
+    pub size: Option<ImageSizeIn>,
+    pub effects: Option<ImageEffects>,
 }
 
-/// One accepted image move: the original `Do` span and the CTM it is painted with, plus the
-/// expected CTM after the two non-destructive inserts.
+/// Edits are relative to the original occurrence, not previous preview pixels.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageEffects {
+    pub replacement: Option<ImageReplacement>,
+    pub turn: u8,
+    pub flip_x: bool,
+    pub flip_y: bool,
+    pub crop: Option<ImageCrop>,
+    /// Only removes an isolated single-image crop proven by the walker.
+    pub reveal_original: bool,
+    pub remove: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ImageReplacement {
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct ImageCrop {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Placement of one occurrence: preserve its original `Do` and verify the resulting CTM.
 #[derive(Debug, Clone)]
 pub struct ImagePlan {
-    pub locator: String,
-    /// The `Do`'s span in the page's joined content (never replaced).
+    pub covered: Span,
+    /// The selected `Do`'s span in the page's joined content.
     pub span: Span,
     /// The content part holding it, and the local insertion points.
     pub part: usize,
     pub local_prefix: Span,
     pub local_suffix: Span,
-    pub old_ctm: [f64; 6],
     pub new_ctm: [f64; 6],
-    /// The `cm` operands: the page-space delta expressed in the image's CTM units.
-    pub translate: [f64; 2],
+    /// Checked, serialized local transformation, also used to derive the expected CTM.
+    pub cm: String,
     pub old_bbox: [f64; 4],
     pub new_bbox: [f64; 4],
+    pub clip: Option<[f64; 4]>,
+    pub remove: bool,
+    pub replacement: Option<(String, ImageReplacement)>,
+    pub old_name: Vec<u8>,
+    pub retire_name: bool,
 }
 
 /// What the replacement sets. Numbers are the values read back from what is written.
 #[derive(Clone)]
 pub struct StyleTarget {
+    pub turn: u8,
     pub tfs: f64,
     /// The `Tf` operand to write: the original token when the size is unchanged.
     pub tfs_token: Vec<u8>,
@@ -133,6 +205,9 @@ pub struct StyleTarget {
     pub face_changed: bool,
     /// The requested face (verification recomputes the allowed fonts from it).
     pub face: Option<Face>,
+    /// Extraction can renumber objects. Match the requested resource and font
+    /// content against the independently walked page, never a preview object ID.
+    pub requested_font: Option<(Vec<u8>, u64)>,
     /// The requested effective size in points (the original one when unchanged).
     pub effective_size: f64,
 }
@@ -140,6 +215,7 @@ pub struct StyleTarget {
 impl std::fmt::Debug for StyleTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StyleTarget")
+            .field("turn", &self.turn)
             .field("tfs", &self.tfs)
             .field("tc", &self.tc)
             .field("fill", &self.fill)
@@ -198,6 +274,10 @@ pub struct ExpectedRun {
     /// Suffix glyph index (in `glyphs`) from which the displacement is 0 (a column gap absorbed Δ).
     pub unshifted_from: Option<usize>,
     pub origin: (f64, f64),
+    /// Signed user-space reading axes, before and after the edit. Poppler
+    /// splits diagonal lines into page-ordered word fragments.
+    pub source_dir: (f64, f64),
+    pub dir: (f64, f64),
     pub primary_pen_after: (f64, f64),
     pub member_pen_after: Vec<(f64, f64)>,
     pub tfs: f64,
@@ -245,7 +325,16 @@ pub struct RunPlan {
     /// One per member, primary first.
     pub splices: Vec<Splice>,
     pub expected: ExpectedRun,
+    /// Additional rows and inline spans share the original show operator.
+    pub continuations: Vec<Continuation>,
     pub new_rect: [f64; 4],
+}
+
+#[derive(Debug, Clone)]
+pub struct Continuation {
+    pub expected: ExpectedRun,
+    pub target: StyleTarget,
+    pub separator: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -273,6 +362,12 @@ impl EditVerdict {
 
 #[derive(Debug, Clone)]
 pub struct PagePlan {
+    pub(super) relocations: super::native_paint::Relocations,
+    /// In PDF coordinates, including the stroke and both sides of the change.
+    pub native_regions: Vec<[f64; 4]>,
+    /// Exact vector subset of the final splice list, in original page coordinates.
+    pub native_splices: Vec<Splice>,
+    pub device_fonts: device_fonts::Additions,
     pub page_index: u32,
     pub runs: Vec<RunPlan>,
     /// One per moved image, in request order.
@@ -348,15 +443,65 @@ pub fn plan_page_with_images(
     edits: &[TextEditIn],
     images: &[ImageEditIn],
 ) -> Result<PlanOutcome, AppError> {
-    if edits.len().saturating_add(images.len()) > EDITS_PER_PAGE_MAX {
-        return Err(too_many_edits(edits.len().saturating_add(images.len())));
+    plan_source_page(ctx, model, edits, images, &[])
+}
+
+/// Plan all three kinds against one immutable page, never the bytes of a
+/// previous preview. The verifier checks each splice under its own grammar.
+pub fn plan_source_page(
+    ctx: &SnapshotContext,
+    model: &PageModel,
+    edits: &[TextEditIn],
+    images: &[ImageEditIn],
+    artwork: &[super::native_paint::NativePaintEdit],
+) -> Result<PlanOutcome, AppError> {
+    // Continuations require the same planning and verification as separate edits.
+    let mut lines = edits.len().saturating_add(images.len()).saturating_add(artwork.len());
+    if lines > EDITS_PER_PAGE_MAX {
+        return Err(too_many_edits(lines));
     }
     for e in edits {
         style::validate_style(&e.style)?;
         style::validate_move(e.move_by)?;
+        // Two new cuts per range at most. Bound expensive planning up front.
+        lines = lines.saturating_add(e.style.spans.len().saturating_mul(2));
+        if lines > EDITS_PER_PAGE_MAX {
+            return Err(too_many_edits(lines));
+        }
+        if e.style.line_height_pt.is_some() {
+            lines = lines.saturating_add(e.text.matches('\n').count());
+            if lines > EDITS_PER_PAGE_MAX {
+                return Err(too_many_edits(lines));
+            }
+        }
     }
     for e in images {
         style::validate_move(Some(e.move_by))?;
+        if let Some(fx) = &e.effects {
+            if fx.turn > 3 || fx.crop.is_some_and(|c| {
+                ![c.x, c.y, c.w, c.h].iter().all(|n| n.is_finite())
+                    || c.x < 0. || c.y < 0. || c.w <= 0. || c.h <= 0.
+                    || c.x + c.w > 1. + 1e-9 || c.y + c.h > 1. + 1e-9
+            }) {
+                return Err(bad_edit("invalid image rotation or crop"));
+            }
+            if fx.reveal_original && (fx.replacement.is_some() || fx.remove) {
+                return Err(bad_edit("cannot restore the crop of a different image"));
+            }
+            if fx.remove && (fx.crop.is_some() || fx.replacement.is_some() || fx.turn != 0
+                || fx.flip_x || fx.flip_y || e.size.is_some() || !e.move_by.is_zero()) {
+                return Err(bad_edit("cannot combine image deletion with another edit"));
+            }
+            if fx.replacement.as_ref().is_some_and(|r| r.path.is_empty() || r.sha256.len() != 64
+                || !r.sha256.bytes().all(|v| v.is_ascii_hexdigit())) {
+                return Err(bad_edit("missing replacement image identity"));
+            }
+        }
+        if let Some(size) = e.size {
+            if [size.w, size.h].iter().any(|v| !v.is_finite() || *v <= 0.0 || *v > MOVE_MAX_PT) {
+                return Err(bad_edit("image size must be positive and within the page size limit"));
+            }
+        }
     }
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for e in edits {
@@ -364,7 +509,14 @@ pub fn plan_page_with_images(
     }
     let mut verdicts = Vec::with_capacity(edits.len().saturating_add(images.len()));
     let mut runs: Vec<RunPlan> = Vec::new();
+    let mut device_fonts = device_fonts::prepare(edits)?;
     let mut masks = masks::MaskFonts::new(ctx.doc());
+    for p in device_fonts.values() {
+        if model.walk.page_fonts.iter().any(|(n, m)| n == p.resource.as_bytes() && m.content_hash != p.model.content_hash) {
+            return Err(bad_edit("font resource name already in use"));
+        }
+        masks.device_font(p);
+    }
     for e in edits {
         if counts.get(e.run_id.as_str()).copied().unwrap_or(0) > 1 {
             verdicts.push(EditVerdict::failed(
@@ -376,7 +528,7 @@ pub fn plan_page_with_images(
             ));
             continue;
         }
-        match plan_edit(model, e, &mut masks) {
+        match plan_edit(model, e, &mut masks, &device_fonts) {
             Ok((verdict, Some(run_plan))) => {
                 let overlaps = runs.iter().flat_map(|r| &r.splices).any(|s| {
                     run_plan
@@ -420,31 +572,99 @@ pub fn plan_page_with_images(
         }
         verdicts.push(verdict);
     }
-    if verdicts.iter().any(|v| v.problem.is_some()) || (runs.is_empty() && image_plans.is_empty())
+    if verdicts.iter().any(|v| v.problem.is_some()) || (runs.is_empty() && image_plans.is_empty() && artwork.is_empty())
     {
         return Ok(PlanOutcome {
             verdicts,
             plan: None,
         });
     }
-    let plan = bytes::assemble_page_plan_with_images(
+    // A reopened page may already contain the exact program. Use its real
+    // resource for the proof and avoid embedding the same bytes a second time.
+    device_fonts.retain(|_, p| !model.walk.page_fonts.iter().any(|(n, m)|
+        n == p.resource.as_bytes() && m.content_hash == p.model.content_hash));
+    // Only detach a resource when no other invocation needs it. Other pages can
+    // share the original dictionary; resource updates always make a page-local copy.
+    let mut uses = std::collections::HashMap::<&[u8], usize>::new();
+    for paint in &model.walk.paints {
+        if let super::walker::PaintKind::ImageXObject {name, ..} = &paint.kind {
+            *uses.entry(name.as_slice()).or_default() += 1;
+        }
+    }
+    for image in &image_plans {
+        if image.remove || image.replacement.is_some() {
+            if let Some(count) = uses.get_mut(image.old_name.as_slice()) {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+    for image in &mut image_plans {
+        image.retire_name = uses.get(image.old_name.as_slice()) == Some(&0);
+    }
+    // The immutable input doesn't contain newly allocated image resources yet.
+    // Rehearse the exact transformations against the original Do. The staged
+    // document is then checked with the real names, graph and pixels in Phase A.
+    let native = super::native_paint::plan(ctx, model, artwork)
+        .map_err(|detail| bad_edit(&detail))?;
+    if !artwork.is_empty() && !native.has_changes() {
+        return Err(bad_edit("no verifiable artwork change"));
+    }
+    let replacing = image_plans.iter().any(|p| p.replacement.is_some());
+    if replacing {
+        let mut probe = image_plans.clone();
+        for image in &mut probe { image.replacement = None; }
+        let mut check = bytes::assemble_page_plan_with_images(&model.content, model.page_index, runs.clone(), probe);
+        check.device_fonts = device_fonts.clone();
+        merge_native(model, &mut check, native.clone())?;
+        self_check(ctx, model, &check)?;
+    }
+    let mut plan = bytes::assemble_page_plan_with_images(
         &model.content,
         model.page_index,
         runs,
         image_plans,
     );
-    self_check(ctx, model, &plan)?;
+    plan.device_fonts = device_fonts;
+    merge_native(model, &mut plan, native)?;
+    if !replacing { self_check(ctx, model, &plan)?; }
+    overlap::reconcile(model, &plan.runs, &mut verdicts);
     Ok(PlanOutcome {
         verdicts,
         plan: Some(plan),
     })
 }
 
+/// Each rewrite owns its source interval. Applying two insertions at exactly
+/// the same point would make their graphics-state nesting order ambiguous.
+fn merge_native(
+    model: &PageModel,
+    plan: &mut PagePlan,
+    mut native: super::native_paint::NativePlan,
+) -> Result<(), AppError> {
+    if !native.has_changes() {
+        return Ok(());
+    }
+    let splices = std::mem::take(&mut native.splices);
+    plan.native_regions = std::mem::take(&mut native.masks);
+    plan.splices.extend_from_slice(&splices);
+    plan.native_splices = splices;
+    plan.splices.sort_by_key(|s| s.joined.start);
+    if plan.splices.windows(2).any(|pair| {
+        let (left, right) = (&pair[0].joined, &pair[1].joined);
+        left.start == right.start || left.end > right.start
+    }) {
+        return Err(bad_edit("overlapping source edits; save a copy before combining these changes"));
+    }
+    bytes::rebuild_parts(&model.content, plan);
+    native.restack(plan).map_err(bad_edit)?;
+    Ok(())
+}
+
 /// Step 15: the expected content re-walked in the same context must pass `verify_page`.
 fn self_check(ctx: &SnapshotContext, model: &PageModel, plan: &PagePlan) -> Result<(), AppError> {
     let after = plan.expected_content(&model.content);
     let walks = (&after, &*model.walk, &model.runs[..]);
-    verify::walk_and_verify_with(ctx, model.page_index, walks, plan, None, drop).map_err(
+    verify::verify_proposed(ctx, walks, plan).map_err(
         |failure| {
             let p = problem(
                 EditProblemCode::EditVerifyFailed,
@@ -466,6 +686,22 @@ fn plan_edit(
     model: &PageModel,
     edit: &TextEditIn,
     masks: &mut masks::MaskFonts<'_>,
+    devices: &device_fonts::Additions,
+) -> Result<(EditVerdict, Option<RunPlan>), EditProblem> {
+    if edit.style.line_height_pt.is_none() && edit.style.spans.is_empty() {
+        return plan_line(model, edit, masks, None, None, devices);
+    }
+    rich::plan(model, edit, masks, devices)
+}
+
+fn plan_line(
+    model: &PageModel,
+    edit: &TextEditIn,
+    masks: &mut masks::MaskFonts<'_>,
+    // An unchanged first fragment still anchors the following native shows.
+    fragment: Option<usize>,
+    font_key: Option<&str>,
+    devices: &device_fonts::Additions,
 ) -> Result<(EditVerdict, Option<RunPlan>), EditProblem> {
     let run = style::resolve(model, edit)?;
     style::validate_text(&edit.text)?;
@@ -486,7 +722,9 @@ fn plan_edit(
     } else {
         (move_by.x, move_by.y)
     };
-    if edit.text == run.text && wanted.is_empty() && move_user == (0.0, 0.0) {
+    if fragment.is_none() && edit.text == run.text && font_key.is_none()
+        && wanted.is_empty() && move_user == (0.0, 0.0)
+    {
         return Ok((
             EditVerdict {
                 run_id: run.id.clone(),
@@ -499,14 +737,22 @@ fn plan_edit(
             None,
         ));
     }
-    let face_surface = style::availability(
+    let mut face_surface = style::availability(
         run,
         primary_model.as_deref(),
         &model.walk.page_fonts,
         &wanted,
         &edit.text,
     )?;
-    let target = style::targets(primary, run, &wanted, face_surface)?;
+    if let Some(key) = font_key {
+        face_surface = Some(rich::font(model, run, key, devices)?);
+    }
+    let mut target = style::targets(primary, run, &wanted, face_surface)?;
+    if font_key.is_some() {
+        let (name, font) = target.face_surface.as_ref().and_then(|s| s.fonts.first())
+            .ok_or_else(|| problem(EditProblemCode::FaceUnavailable, "missing requested font"))?;
+        target.requested_font = Some((name.clone(), font.content_hash));
+    }
     let surface = match &target.face_surface {
         Some(s) => s.clone(),
         None => model.surface(run),
@@ -530,6 +776,6 @@ fn plan_edit(
         warnings: laid.warnings.clone(),
     };
     drop(new_units);
-    let run_plan = bytes::run_plan(model, run, &edit.text, target, laid)?;
+    let run_plan = bytes::run_plan(model, run, &edit.text, target, laid, fragment.is_some_and(|i| i > 0))?;
     Ok((verdict, Some(run_plan)))
 }

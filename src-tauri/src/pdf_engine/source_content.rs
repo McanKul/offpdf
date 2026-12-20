@@ -14,7 +14,9 @@
 //! span in the innermost Form's data), and `ordinal` is the occurrence's index on the page.
 //!
 //! A text occurrence carries the reason of the run that contains its record (Form text:
-//! `NESTED_FORM`; a page refused `GEOMETRY`: `GEOMETRY`). Image occurrences use the image
+//! `NESTED_FORM`; a page refused `GEOMETRY`: `GEOMETRY`). Its directionless rectangle cannot
+//! describe a turned baseline, so only the directional run API supports angled text.
+//! Image occurrences use the image
 //! priority of §A.10. `Supported` is never a Save affordance: Save re-plans and re-verifies from
 //! the file.
 //!
@@ -26,7 +28,9 @@
 //! record, so the occurrences are built from the model's own walk.
 
 use crate::pdf_engine::text_edit::context::SnapshotContext;
-use crate::pdf_engine::text_edit::geometry::{contains, display_rotation, mul, Matrix};
+use crate::pdf_engine::text_edit::geometry::{
+    classify_orientation, contains, display_rotation, mul, Matrix, Orientation,
+};
 use crate::pdf_engine::text_edit::limits::{AXIS_EPSILON_REL, CLIP_CONTAIN_TOL_PT};
 use crate::pdf_engine::text_edit::reasons::TextReason;
 use crate::pdf_engine::text_edit::runs::reasons::ReasonCtx;
@@ -286,6 +290,7 @@ fn occurrences(
         .collect();
     let mut rc = ReasonCtx::new(ctx, &model.content, walk);
     let mut items: Vec<Item> = Vec::with_capacity(listed);
+    let rotation = display_rotation(walk.geometry.rotate);
     for rec in &walk.records {
         let reason = if rec.depth > 0 {
             Some(TextReason::NestedForm)
@@ -300,6 +305,10 @@ fn occurrences(
                 Some(i) => model.record_reason.get(*i).copied().flatten(),
                 None => rc.record_reasons(rec).first().copied(),
             }
+            .or_else(|| {
+                (classify_orientation(&mul(&rec.text_to_user, &rotation)) == Orientation::Turned)
+                    .then_some(TextReason::RotatedText)
+            })
         };
         // The text is collected by appending (room for up to twice its bytes).
         let text: usize = rec
@@ -325,7 +334,6 @@ fn occurrences(
             *paints_of.entry(x.id).or_default() += 1;
         }
     }
-    let rotation = display_rotation(walk.geometry.rotate);
     for p in &walk.paints {
         if !matches!(
             p.kind,
@@ -336,7 +344,7 @@ fn occurrences(
         let shared = p.xobject.is_some_and(|x| {
             refs.count(x.id) != 1 || x.shared_path || paints_of.get(&x.id).copied() != Some(1)
         });
-        let bbox = p.bbox.unwrap_or_default();
+        let bbox = p.visible_image_bounds();
         mem.hold(path_bound(&p.form_chain) * 2 + LOCATOR_FIXED_BYTES)?;
         items.push(Item {
             seq: p.seq,
@@ -412,9 +420,12 @@ fn image_reason(
     if p.depth > 0 {
         return Some(R::NestedForm);
     }
-    let bbox = p.bbox.unwrap_or_default();
+    if p.state.marked.has_hidden_content() {
+        return Some(R::OptionalContent);
+    }
+    let bbox = p.visible_image_bounds();
     let clipped = !contains(walk.geometry.visible, bbox, CLIP_CONTAIN_TOL_PT)
-        || match &p.state.clip {
+        || match p.parent_image_clip() {
             ClipState::None => false,
             ClipState::Rect(r) => !contains(*r, bbox, CLIP_CONTAIN_TOL_PT),
             ClipState::Complex => true,

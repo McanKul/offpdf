@@ -137,6 +137,9 @@ impl Shared {
                 break;
             }
             self.bytes_of(&entry.tag);
+            if let Some(key) = &entry.oc_key {
+                self.bytes_of(key);
+            }
         }
     }
 
