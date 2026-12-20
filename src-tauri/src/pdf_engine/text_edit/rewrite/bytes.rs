@@ -497,6 +497,7 @@ pub(crate) fn rebuild_parts(content: &PageContent, plan: &mut PagePlan) {
 }
 
 /// The page plan of `runs` over `content` (no image moves).
+#[cfg(test)]
 pub(crate) fn assemble_page_plan(
     content: &PageContent,
     page_index: u32,

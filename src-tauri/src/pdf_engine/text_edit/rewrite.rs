@@ -40,6 +40,7 @@ use super::device_fonts;
 use crate::pdf_engine::text_edit::state::Paint;
 use crate::pdf_engine::text_edit::verify;
 #[cfg(test)]
+#[cfg(test)]
 pub(crate) use bytes::assemble_page_plan;
 #[cfg(test)]
 pub(crate) use bytes::rebuild_parts;
@@ -427,6 +428,7 @@ fn too_many_edits(n: usize) -> AppError {
 /// by re-walking the expected content in the same context. `AppError` only for a malformed
 /// request (`BAD_EDIT`, `TOO_MANY_TEXT_EDITS`) or an internal self-check failure
 /// (`EDIT_VERIFY_FAILED`).
+#[cfg(test)]
 pub fn plan_page(
     ctx: &SnapshotContext,
     model: &PageModel,
@@ -437,6 +439,7 @@ pub fn plan_page(
 
 /// Plans text changes and image moves of one page together. A page with only image moves is
 /// planned too (the text-only path never was); verdicts are in request order, text edits first.
+#[cfg(test)]
 pub fn plan_page_with_images(
     ctx: &SnapshotContext,
     model: &PageModel,

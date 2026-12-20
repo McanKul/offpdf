@@ -182,6 +182,13 @@ pub fn run() {
                         .collect();
                     os_open::enqueue_opened_paths(app, paths);
                 }
+                // Nothing stays open after exit: drop Edit text copies, including
+                // pictures copied out of a PDF, instead of waiting for the next launch.
+                tauri::RunEvent::Exit => {
+                    if let Ok(root) = utils::temp::root(app) {
+                        pdf_engine::text_edit::cache::clear_stale_folders(&root);
+                    }
+                }
                 _ => {}
             }
         });

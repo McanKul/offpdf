@@ -1553,40 +1553,6 @@ fn extra_group_paths(groups: &[PageGroup]) -> Vec<&str> {
     extra
 }
 
-/// Copy or assemble the primary infile onto `dest` (never `--empty`).
-fn assemble_primary_to_tmp<F>(
-    groups: &[PageGroup],
-    page_counts: &[u32],
-    dest: &str,
-    run: &mut F,
-) -> Result<(), AppError>
-where
-    F: FnMut(&[String]) -> Result<(), AppError>,
-{
-    if groups.is_empty() {
-        return Err(AppError::new("NO_PAGES", "No pages", "Add a PDF first."));
-    }
-    let identity = groups.len() == 1 && super::spec_is_full_range(&groups[0].pages, page_counts[0]);
-    if identity {
-        std::fs::copy(&groups[0].path, dest)
-            .map_err(|e| AppError::io("Could not stage the PDF.", e))?;
-        return Ok(());
-    }
-    let mut args = vec![
-        groups[0].path.clone(),
-        "--pages".into(),
-        ".".into(),
-        groups[0].pages.clone(),
-    ];
-    for g in &groups[1..] {
-        args.push(g.path.clone());
-        args.push(g.pages.clone());
-    }
-    args.push("--".into());
-    args.push(dest.to_string());
-    run(&args)
-}
-
 // Unlike links or native edits, only these objects need a new page program.
 // This is the one index mapping used by the writer, qpdf and the verifier.
 fn painted_pages(document: &EditDocumentIn) -> Vec<usize> {
@@ -1824,6 +1790,7 @@ where
 }
 
 /// Build the overlay and run qpdf via `run`. Used by tests (system/`"qpdf"`).
+#[cfg(test)]
 pub(crate) fn export_edit_pdf_with_runner<F>(
     groups: &[PageGroup],
     output: &str,

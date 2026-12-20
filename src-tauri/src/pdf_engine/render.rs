@@ -280,6 +280,16 @@ fn page_cache_dir(pagepdf: &Path, input: &str) -> Result<PathBuf, AppError> {
     Ok(dir)
 }
 
+/// qpdf reads an argument starting with `-` as an option and one starting with
+/// `@` as an argument file. Anchor a relative path so it is always a file name.
+fn qpdf_path_arg(input: &str) -> String {
+    if Path::new(input).is_absolute() {
+        input.to_owned()
+    } else {
+        format!("./{input}")
+    }
+}
+
 /// Extract one page into a tiny standalone PDF and return it base64-encoded, for
 /// true-vector rendering with pdf.js in the webview. Returns `None` if the page
 /// is too large to safely load into the webview. Cached on disk per (file, length,
@@ -299,6 +309,8 @@ pub fn page_pdf_b64(
     let out_str = out.to_string_lossy().to_string();
 
     if !out.exists() {
+        let input = qpdf_path_arg(input);
+        let input = input.as_str();
         let mut cmd = Command::new(crate::pdf_engine::qpdf::resolve_qpdf(app));
         cmd.args([
             if keep_layers { input } else { "--empty" },
@@ -658,7 +670,17 @@ pub(crate) fn fnv1a_hex(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{page_cache_dir, page_cache_key};
+    use super::{page_cache_dir, page_cache_key, qpdf_path_arg};
+
+    /// A relative path that looks like a qpdf option or argument file stays a file name.
+    #[test]
+    fn qpdf_path_arg_never_passes_a_relative_path_as_an_option() {
+        assert_eq!(qpdf_path_arg("-password=x.pdf"), "./-password=x.pdf");
+        assert_eq!(qpdf_path_arg("@args.pdf"), "./@args.pdf");
+        let absolute = std::env::temp_dir().join("doc.pdf");
+        let absolute = absolute.to_string_lossy();
+        assert_eq!(qpdf_path_arg(&absolute), absolute);
+    }
 
     /// The one-page cache is keyed by the file's length and mtime, not only its path (stale
     /// page previews after the file changed on disk).
