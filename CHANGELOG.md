@@ -4,6 +4,8 @@ All notable project changes should be documented here.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-21
+
 ### Added
 
 - Edit PDF opens as a source-aware PDF Canvas. Existing paragraphs and photos can be selected, moved with the mouse or arrow keys, resized and placed with exact position and size fields. Every change is re-walked and verified before Save writes a new file; unsupported content is refused with a reason. See [docs/EDIT_TEXT.md](docs/EDIT_TEXT.md).
@@ -16,6 +18,16 @@ All notable project changes should be documented here.
 ### Changed
 
 - The home page has a PDF Canvas entry and Edit PDF is in the sidebar's quick tools.
+- HEIC/HEIF import uses the pure-Rust `heifer` decoder instead of the vendored C/C++ libheif, and the Linux AppImage no longer builds or ships libheif or libde265.
+
+### Fixed
+
+- HEIC/HEIF import no longer runs through the C/C++ decoder that crashed on some real-device files on Windows (#14).
+- Rotation angles stay within (-180°, 180°] after rounding, and tiny negative angles no longer become `-0`.
+
+### Contributors
+
+- Thank you to @HarpeLm, @hkwongax, and @suirindo for contributing to this release.
 
 ## 0.5.1 - 2026-12-03
 
