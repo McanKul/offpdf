@@ -1,0 +1,27 @@
+.ml-tools, .ml-tools [role="group"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ml-tools { font-size: 12px; color: var(--muted); }
+.ml-tools .btn { padding: 5px; min-width: 26px; }
+.ml-panel .np-layers { max-height: min(36vh, 360px); overflow-y: auto; }
+.ml-panel .sc-row { flex: 1; }
+.ml-panel .sc-row .ml-source {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.ml-panel .ml-delete {
+  padding: 2px;
+  color: var(--muted);
+  background: none;
+  border: none;
+  font-size: 17px;
+  cursor: pointer;
+}
+.ml-panel .ml-delete:hover { color: var(--danger); }
+.ml-panel + .np-panel { margin-top: 10px; }
+.sc-panel .ml-detail > summary { cursor: pointer; padding-block: 6px; }

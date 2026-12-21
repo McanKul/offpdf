@@ -14,9 +14,7 @@ import {
   aspectLocked,
   constrainCssBox1to1,
   cssBoxFromPoints,
-  resizeCssRect,
-  resizeCssRectLocked,
-  rotateCss,
+  displayedSize,
   snapDeg,
   viewportToPdf,
   type ClosedShapeKind,
@@ -30,6 +28,10 @@ import {
 import type { PageLayout } from "./PageSurface";
 import { shapeKindForTool, toolForces1to1 } from "./ShapePicker";
 import { ClosedShapeSvg, ObjectShape } from "./EditorObjectShape";
+import { addedItem, addedKey } from "@/lib/editor/canvasLayout";
+import { resizeFromHandle, snapSize, type Guide } from "@/lib/editor/smartGuides";
+import { dragGuides, marquee, SelectionFeedback, SourceCanvasLayer, useCanvasDrag } from "./sourceText/SourceCanvasLayer";
+import type { SourceCanvas } from "./sourceText/useSourceCanvas";
 
 export type EditorTool =
   | "select"
@@ -68,11 +70,11 @@ type DragMode =
     }
   | {
       kind: "resize";
+      index?: ReturnType<typeof dragGuides>;
       id: string;
       handle: Handle;
       startCssRect: { x: number; y: number; w: number; h: number };
       startCss: { x: number; y: number };
-      center: { x: number; y: number };
       rot: number;
     }
   | {
@@ -112,8 +114,13 @@ function clientToLocal(
 }
 
 export function EditorOverlay({
+  canvas,
+  artwork,
+  surface,
+  onLeave,
   layout,
   objects,
+  baked,
   selectedIds,
   pageIndex,
   tool,
@@ -141,8 +148,14 @@ export function EditorOverlay({
   onPickHover,
   createStyle,
 }: {
+  canvas?: SourceCanvas;
+  artwork?: React.ReactNode;
+  surface: HTMLCanvasElement | null;
+  onLeave: () => void;
   layout: PageLayout;
   objects: EditObject[];
+  /** Already drawn in the PDF proof. Keep SVG hit targets and selection handles. */
+  baked?: ReadonlySet<string>;
   selectedIds: string[];
   pageIndex: number;
   tool: EditorTool;
@@ -174,6 +187,8 @@ export function EditorOverlay({
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<DragMode | null>(null);
+  const gesture = useCanvasDrag(canvas, layout);
+  const [resizeGuides, setResizeGuides] = useState<Guide[]>([]);
   const [draft, setDraft] = useState<{
     kind: "box" | "shape" | "line" | "ink";
     start: { x: number; y: number };
@@ -187,7 +202,7 @@ export function EditorOverlay({
   // Text changes (sourceText) are drawn by the Edit text layer, never here: no box,
   // no handles, never hit by the marquee.
   const pageObjects = objects.filter(
-    (o) => o.pageIndex === pageIndex && o.kind !== "sourceText" && o.kind !== "sourceImage",
+    (o) => o.pageIndex === pageIndex && o.kind !== "sourceText" && o.kind !== "sourceImage" && o.kind !== "sourcePaint",
   );
   // In Edit text mode the overlay is inert: stamps stay visible, the text layer takes the pointer.
   const inert = tool === "hand" || tool === "editText";
@@ -264,6 +279,12 @@ export function EditorOverlay({
       onPickColor?.(clientToLocal(e, svg));
       return;
     }
+    if (obj.locked) return;
+    if (canvas) {
+      svg.focus({ preventScroll: true });
+      gesture.start(e, addedItem(obj));
+      return;
+    }
     if (additiveSelect(e)) {
       const next = selectedIds.includes(obj.id)
         ? selectedIds.filter((id) => id !== obj.id)
@@ -274,11 +295,6 @@ export function EditorOverlay({
     const movingIds = selectedIds.includes(obj.id) ? selectedIds : [obj.id];
     if (!selectedIds.includes(obj.id)) onSelect([obj.id]);
     if (tool !== "select") return;
-    if (obj.locked) return;
-    if (obj.kind === "text" && e.detail >= 2 && movingIds.length === 1) {
-      onActivateText(obj.id);
-      return;
-    }
     const local = clientToLocal(e, svg);
     const starts: Record<string, PdfRect> = {};
     for (const id of movingIds) {
@@ -302,11 +318,11 @@ export function EditorOverlay({
     onBeginGesture();
     dragRef.current = {
       kind: "resize",
+      index: canvas && !obj.objectRotate ? dragGuides(canvas, layout, [addedItem(obj)]) : null,
       id: obj.id,
       handle,
       startCssRect: box,
       startCss: local,
-      center: cssCenter(box),
       rot: obj.objectRotate ?? 0,
     };
     svg.setPointerCapture(e.pointerId);
@@ -334,6 +350,7 @@ export function EditorOverlay({
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    gesture.update(e);
     if (pickColor) {
       onPickHover?.({ x: e.clientX, y: e.clientY });
     }
@@ -404,20 +421,25 @@ export function EditorOverlay({
       return;
     }
 
-    const from = rotateCss(drag.startCss, drag.center, -drag.rot);
-    const to = rotateCss(local, drag.center, -drag.rot);
     const obj = objects.find((o) => o.id === drag.id);
     const lock = obj ? aspectLocked(obj, e.shiftKey) : false;
-    const nextCss = lock
-      ? resizeCssRectLocked(drag.startCssRect, drag.handle, to.x - from.x, to.y - from.y)
-      : resizeCssRect(drag.startCssRect, drag.handle, to.x - from.x, to.y - from.y);
-    onUpdateRect(drag.id, viewportRectFromCss(nextCss, mapping));
+    const page = { w: layout.cssWidth, h: layout.cssHeight };
+    const size = displayedSize(layout.geometry);
+    const minimum = Math.max(page.w / size.w, page.h / size.h);
+    const nextCss = resizeFromHandle(drag.startCssRect, drag.handle,
+      local.x - drag.startCss.x, local.y - drag.startCss.y, lock, page, minimum, drag.rot);
+    const snapped = snapSize(e.altKey ? null : drag.index ?? null, nextCss, drag.handle, lock,
+      page, minimum, drag.startCssRect);
+    setResizeGuides(snapped.guides);
+    onUpdateRect(drag.id, viewportRectFromCss(snapped.box, mapping));
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
+    gesture.end(e, e.type === "pointercancel");
     const drag = dragRef.current;
     const svg = svgRef.current;
     if (!drag || !svg) return;
+    if (drag.kind === "resize") setResizeGuides([]);
     try {
       svg.releasePointerCapture(e.pointerId);
     } catch {
@@ -434,8 +456,9 @@ export function EditorOverlay({
         return;
       }
       const hit = pageObjects
-        .filter((o) => cssIntersects(box, pdfRectToViewport(o.rect, mapping)))
+        .filter((o) => !o.locked && cssIntersects(box, pdfRectToViewport(o.rect, mapping)))
         .map((o) => o.id);
+      if (canvas && marquee(canvas, layout, box, drag.additive, hit)) return;
       if (drag.additive) {
         const set = new Set(selectedIds);
         for (const id of hit) set.add(id);
@@ -527,6 +550,41 @@ export function EditorOverlay({
   const shapeDraftCss =
     draft?.kind === "shape" && draft.shape ? cssBoxFromPoints(draft.start, draft.cur) : null;
 
+  const placed: { below: number; node: React.ReactElement }[] = [];
+  const foreground = pageObjects.map((obj) => {
+    const node = (
+        <g key={obj.id} data-canvas-key={addedKey(obj.id)} className={obj.locked ? "sc-object-locked" : undefined} onDoubleClick={(e) => {
+          // PointerDown.detail is zero in WebKit/Chromium. Wait for the real
+          // double-click, after pointer capture and selection have settled.
+          if (tool !== "select" || pickColor || obj.locked || additiveSelect(e) ||
+            selectedIds.length !== 1 || selectedIds[0] !== obj.id ||
+            (canvas && (canvas.chosen.length !== 1 || canvas.canUngroup))) return;
+          e.stopPropagation();
+          if (obj.kind === "text") onActivateText(obj.id);
+          if (obj.kind === "image" && canvas?.picture?.kind === "placed" &&
+            canvas.picture.edit.id === obj.id) canvas.startCrop(layout.geometry);
+        }} transform={gesture.offset && selectedIds.includes(obj.id)
+          ? `translate(${gesture.offset.x} ${gesture.offset.y})` : undefined}>
+        <ObjectShape
+          obj={obj}
+          baked={baked?.has(obj.id)}
+          mapping={mapping}
+          selected={!canvas?.crop && selectedIds.includes(obj.id)}
+          selectedCount={canvas?.chosen.length ?? selectedIds.length}
+          interactive={objectsInteractive}
+          onPointerDownObject={onPointerDownObject}
+          onPointerDownHandle={onPointerDownHandle}
+          onPointerDownRotate={onPointerDownRotate}
+        />
+        </g>
+    );
+    if (canvas && obj.layerSlot && !canvas.crop && !canvas.draft) {
+      placed.push({ below: obj.layerSlot.below, node });
+      return null;
+    }
+    return node;
+  });
+
   return (
     <svg
       ref={svgRef}
@@ -535,11 +593,13 @@ export function EditorOverlay({
       height={layout.cssHeight}
       role="group"
       aria-label="Page editor overlay"
+      tabIndex={-1}
       style={{ cursor }}
       onPointerDown={onPointerDownBg}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onLostPointerCapture={(e) => gesture.end(e, true)}
       onPointerLeave={() => onPickHover?.(null)}
     >
       <defs>
@@ -555,20 +615,14 @@ export function EditorOverlay({
         </pattern>
       </defs>
       <rect x={0} y={0} width={layout.cssWidth} height={layout.cssHeight} fill="transparent" />
-
-      {pageObjects.map((obj) => (
-        <ObjectShape
-          key={obj.id}
-          obj={obj}
-          mapping={mapping}
-          selected={selectedIds.includes(obj.id)}
-          selectedCount={selectedIds.length}
-          interactive={objectsInteractive}
-          onPointerDownObject={onPointerDownObject}
-          onPointerDownHandle={onPointerDownHandle}
-          onPointerDownRotate={onPointerDownRotate}
-        />
-      ))}
+      {canvas && <SourceCanvasLayer canvas={canvas} layout={layout} surface={surface}
+        onLeave={onLeave} gesture={gesture} placed={placed} />}
+      {/* Keep the same SVG mounted through the first drag. Added foreground
+          objects take priority over the generous hit areas of thin rules. */}
+      {artwork}
+      {foreground}
+      {canvas && <SelectionFeedback canvas={canvas} layout={layout} offset={gesture.offset}
+        guides={gesture.offset?.guides ?? resizeGuides} />}
 
       {draft?.kind === "box" && (
         <rect

@@ -36,7 +36,7 @@ describe("R-NOROT redact objects do not rotate", () => {
 
     const exported = toExportDocument(s.present);
     expect(exported.objects[0].kind).toBe("redact");
-    expect(exported.objects[0].objectRotate).toBeUndefined();
+    expect(exported.objects[0]).not.toHaveProperty("objectRotate");
     expect(JSON.parse(JSON.stringify(exported)).objects[0].objectRotate).toBeUndefined();
   });
 });

@@ -4,6 +4,7 @@ import { getTool } from "@/lib/tools";
 import { ThemeToggle } from "./ThemeToggle";
 
 const QUICK_TOOLS = [
+  getTool("editPdf"),
   getTool("merge"),
   getTool("compress"),
   getTool("reorder"),

@@ -9,7 +9,7 @@ use crate::pdf_engine::text_edit::cache::TextEditCache;
 use crate::pdf_engine::text_edit::dto::{self, PageTextDto, TextPreviewDto, TextSourceDto};
 use crate::pdf_engine::text_edit::engines::{Engines, RunOpts, SourceCheck};
 use crate::pdf_engine::text_edit::export::page_refusal;
-use crate::pdf_engine::text_edit::preview::preview_page;
+use crate::pdf_engine::text_edit::preview::preview_source_page;
 use crate::pdf_engine::text_edit::reasons;
 use crate::pdf_engine::text_edit::rewrite::{ImageEditIn, TextEditIn};
 use std::path::Path;
@@ -56,12 +56,13 @@ pub fn inspect_page(
     let src = cache.get(Path::new(path), temp_root, fingerprint, engines)?;
     let model = cache.page(&src, page_index)?;
     let classified = classify_source_page(&src.ctx, &model, None);
-    Ok(dto::page_text(&model, &classified))
+    Ok(dto::page_text(&src.ctx, &model, &classified))
 }
 
 /// Plans `edits`, writes them into a one-page copy with qpdf and runs Phase A on it (§B.17).
 /// Waits for the source's background `qpdf --check` first: problems are `PDF_NEEDS_REPAIR`,
 /// benign warnings are allowed in the patched copy. User problems are verdicts, not errors.
+#[cfg(test)]
 pub fn preview_edits(
     cache: &TextEditCache,
     engines: &Engines,
@@ -71,6 +72,21 @@ pub fn preview_edits(
     page_index: u32,
     edits: &[TextEditIn],
     images: &[ImageEditIn],
+) -> Result<TextPreviewDto, AppError> {
+    preview_source_edits(cache, engines, temp_root, path, fingerprint, page_index, edits, images, &[])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn preview_source_edits(
+    cache: &TextEditCache,
+    engines: &Engines,
+    temp_root: &Path,
+    path: &str,
+    fingerprint: &str,
+    page_index: u32,
+    edits: &[TextEditIn],
+    images: &[ImageEditIn],
+    artwork: &[super::native_paint::NativePaintEdit],
 ) -> Result<TextPreviewDto, AppError> {
     let src = cache.get(Path::new(path), temp_root, fingerprint, engines)?;
     // A large model is handed over, and freed by the preview once planned (review-final MEDIUM-3).
@@ -89,11 +105,12 @@ pub fn preview_edits(
         SourceCheck::Benign(lines) => lines,
         SourceCheck::Problems(lines) => return Err(reasons::pdf_needs_repair(&lines)),
     };
-    let result = preview_page(
+    let result = preview_source_page(
         &src.ctx,
         model,
         edits,
         images,
+        artwork,
         &src.dir,
         engines,
         &benign,

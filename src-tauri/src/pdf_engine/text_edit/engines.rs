@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -135,7 +135,7 @@ impl Default for RunOpts<'_> {
 }
 
 impl<'a> RunOpts<'a> {
-    fn with_stdout_cap(&self, stdout_cap: usize) -> RunOpts<'a> {
+    pub(super) fn with_stdout_cap(&self, stdout_cap: usize) -> RunOpts<'a> {
         RunOpts {
             handle: self.handle,
             cancel: self.cancel,
@@ -169,16 +169,18 @@ fn verify_failed(detail: &str) -> AppError {
 }
 
 /// Reads a pipe to EOF keeping at most `cap` bytes; returns (kept, overflowed).
-fn read_pipe(pipe: Option<impl Read>, cap: usize) -> (Vec<u8>, bool) {
+fn read_pipe(pipe: Option<impl Read>, cap: usize) -> std::io::Result<(Vec<u8>, bool)> {
     let Some(mut pipe) = pipe else {
-        return (Vec::new(), false);
+        return Err(std::io::Error::other("missing output pipe"));
     };
     let mut kept = Vec::new();
     let mut overflow = false;
     let mut buf = vec![0u8; 64 << 10];
     loop {
         match pipe.read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
             Ok(n) => {
                 let chunk = buf.get(..n).unwrap_or_default();
                 let room = cap.saturating_sub(kept.len());
@@ -189,7 +191,12 @@ fn read_pipe(pipe: Option<impl Read>, cap: usize) -> (Vec<u8>, bool) {
             }
         }
     }
-    (kept, overflow)
+    Ok((kept, overflow))
+}
+
+enum PipeOutput {
+    Stdout(Vec<u8>, bool),
+    Stderr(Vec<u8>),
 }
 
 /// Runs `exe` with `args` (never a shell string), reading stdout (capped) and stderr on helper
@@ -232,10 +239,18 @@ pub fn run_tool(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let cap = opts.stdout_cap;
-    let out_reader = std::thread::Builder::new().spawn(move || read_pipe(stdout, cap));
-    let err_reader =
-        std::thread::Builder::new().spawn(move || read_pipe(stderr, limits::TOOL_STDERR_MAX));
-    let (Ok(out_reader), Ok(err_reader)) = (out_reader, err_reader) else {
+    // Wake on EOF, not on the next 20 ms polling tick. A verification can
+    // involve hundreds of short-lived children, each with two capped pipes.
+    let (send, completed) = mpsc::sync_channel(2);
+    let out = send.clone();
+    let out_reader = std::thread::Builder::new().spawn(move || {
+        let _ = out.send(read_pipe(stdout, cap).map(|(v, full)| PipeOutput::Stdout(v, full)));
+    });
+    let err_reader = std::thread::Builder::new().spawn(move || {
+        let _ = send
+            .send(read_pipe(stderr, limits::TOOL_STDERR_MAX).map(|(v, _)| PipeOutput::Stderr(v)));
+    });
+    if out_reader.is_err() || err_reader.is_err() {
         let _ = child.kill();
         let _ = child.wait();
         return Err(AppError::engine_failed(
@@ -243,34 +258,56 @@ pub fn run_tool(
         ));
     };
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(AppError::engine_failed(format!("{}: {e}", tool_label(exe))));
-            }
-        }
-        // On timeout or cancel the readers are detached: a grandchild may still hold the pipes.
+    let poll = Duration::from_millis(limits::TOOL_POLL_MS);
+    let mut retry = Duration::from_millis(1);
+    let mut stdout = None;
+    let mut stderr = None;
+    // Process exit and pipe EOF can arrive in either order. Never block on
+    // join: a descendant may keep a pipe open after the direct child exits.
+    let wait = (|| loop {
         if opts.cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(AppError::cancelled());
         }
-        if started.elapsed() >= opts.timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+        let left = opts.timeout.saturating_sub(started.elapsed());
+        if left.is_zero() {
             return Err(AppError::engine_failed(format!(
                 "{} took too long and was stopped",
                 tool_label(exe)
             )));
         }
-        std::thread::sleep(Duration::from_millis(limits::TOOL_POLL_MS));
+        let status = child
+            .try_wait()
+            .map_err(|e| AppError::engine_failed(format!("{}: {e}", tool_label(exe))))?;
+        if stdout.is_some() && stderr.is_some() {
+            if let Some(exit) = status {
+                return Ok(exit);
+            }
+            // Both pipes may close before the process exits. Back off rather
+            // than spinning on a disconnected channel.
+            std::thread::sleep(retry.min(left));
+            retry = (retry * 2).min(poll);
+            continue;
+        }
+        match completed.recv_timeout(poll.min(left)) {
+            Ok(Ok(PipeOutput::Stdout(bytes, full))) => stdout = Some((bytes, full)),
+            Ok(Ok(PipeOutput::Stderr(bytes))) => stderr = Some(bytes),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(AppError::engine_failed(format!(
+                    "Could not read output from {}",
+                    tool_label(exe)
+                )));
+            }
+        }
+    })();
+    let status = wait.map_err(|error| {
+        let _ = child.kill();
+        let _ = child.wait();
+        error
+    })?;
+    let (Some((stdout, overflow)), Some(stderr)) = (stdout, stderr) else {
+        return Err(verify_failed("incomplete tool output"));
     };
-    let (stdout, overflow) = out_reader.join().unwrap_or((Vec::new(), true));
-    let (stderr, _) = err_reader.join().unwrap_or((Vec::new(), false));
     if overflow {
         return Err(verify_failed(&format!(
             "{}: tool output too large",

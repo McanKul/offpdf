@@ -76,10 +76,22 @@ fn h1_text_edit_saves_with_unsafe_split_pages_are_refused() {
         return;
     };
     let line: &[&[u8]] = &[b"BT /F1 12 Tf 72 720 Td (Edited line) Tj ET"];
-    for (name, parts, _) in UNSAFE {
-        // A text change on page 1 and a stamp; page 2 is the unsafe split page, unedited.
+    for (name, parts, words) in UNSAFE {
+        // Page 2 must never get a newline inserted at its split boundary.
+        // When only page 1 is stamped we can now prove page 2 is untouched;
+        // when page 2 itself is stamped qpdf would join it and we must refuse.
         let src = t.file(&format!("{name}-2.pdf"), &doc(&[line, &parts]));
-        let objects = vec![t.edit(&src, 0, 0, "Edited line", "Changed line"), stamp(0)];
+        let edit = t.edit(&src, 0, 0, "Edited line", "Changed line");
+        let sparse = t
+            .save(&[(&src, "1-z")], vec![edit.clone(), stamp(0)])
+            .unwrap();
+        t.assert_saved(&sparse.path, &[(&src, 0, 0, "Edited line", "Changed line")]);
+        assert_eq!(
+            super::page_parts(&src, 1),
+            super::page_parts(&sparse.path, 1)
+        );
+        assert_eq!(t.words(&sparse.path, 1), words, "{name}");
+        let objects = vec![edit, stamp(1)];
         match t.save(&[(&src, "1-z")], objects) {
             Err(e) => assert_eq!(e.code, "INVALID_OUTPUT", "{name}: {e} {:?}", e.details),
             Ok(saved) => panic!(

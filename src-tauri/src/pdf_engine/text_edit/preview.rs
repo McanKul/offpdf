@@ -11,7 +11,7 @@
 //! user's file. Each preview works in its own nonce directory, removed at the end.
 
 use crate::error::AppError;
-use crate::pdf_engine::text_edit::apply::{apply_update, updates_for_plan, write_update_json};
+use crate::pdf_engine::text_edit::apply::{apply_update, updates_for_plan, write_update_with_resources};
 use crate::pdf_engine::text_edit::context::SnapshotContext;
 use crate::pdf_engine::text_edit::engines::{qpdf_page_map, run_tool, Engines, RunOpts};
 use crate::pdf_engine::text_edit::gate::{
@@ -22,7 +22,7 @@ use crate::pdf_engine::text_edit::graph::graph_digest;
 use crate::pdf_engine::text_edit::limits::{PREVIEW_PDF_MAX_BYTES, VERIFY_CAP_MARGIN_BYTES};
 use crate::pdf_engine::text_edit::reasons::{EditProblem, TextWarningCode};
 use crate::pdf_engine::text_edit::rewrite::{
-    plan_page_with_images, EditVerdict, ImageEditIn, PagePlan, TextEditIn,
+    plan_source_page, EditVerdict, ImageEditIn, PagePlan, TextEditIn,
 };
 use crate::pdf_engine::text_edit::runs::{build_page_model, PageModel};
 use crate::pdf_engine::text_edit::snapshot::{check_page_map, read_verification_snapshot};
@@ -89,11 +89,12 @@ pub(crate) fn write_once(dest: &Path, bytes: &[u8]) -> Result<(), AppError> {
     publish_once(&tmp, dest)
 }
 
-/// `p<n>.pdf`: `qpdf --empty --remove-unreferenced-resources=no --pages source.pdf <n> -- out`
-/// (shared inherited resources stay whole, D30), written once.
+/// Keep the source catalog on layered documents: --empty drops /OCProperties,
+/// making visible groups unknown to the verifier and exposing hidden paints.
 pub(crate) fn extract_page(
     engines: &Engines,
     source: &Path,
+    keep_layers: bool,
     page_1: u32,
     dest: &Path,
     opts: &RunOpts<'_>,
@@ -103,10 +104,10 @@ pub(crate) fn extract_page(
     }
     let tmp = dest.with_extension(format!("{}.tmp", nonce()));
     let args = [
-        OsString::from("--empty"),
+        if keep_layers { source.as_os_str().to_owned() } else { OsString::from("--empty") },
         OsString::from("--remove-unreferenced-resources=no"),
         OsString::from("--pages"),
-        source.as_os_str().to_os_string(),
+        if keep_layers { OsString::from(".") } else { source.as_os_str().to_owned() },
         OsString::from(page_1.to_string()),
         OsString::from("--"),
         tmp.as_os_str().to_os_string(),
@@ -223,6 +224,7 @@ fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, AppError> {
 /// released once the edit is planned: when the caller holds no other reference (the service hands
 /// over a large model, `TextEditCache::page_to_release`), it is freed before the extracted page's
 /// model is built (review-final MEDIUM-3).
+#[cfg(test)]
 pub fn preview_page(
     ctx: &SnapshotContext,
     model: Arc<PageModel>,
@@ -233,8 +235,23 @@ pub fn preview_page(
     source_benign: &[String],
     opts: &RunOpts<'_>,
 ) -> Result<PreviewResult, AppError> {
+    preview_source_page(ctx, model, edits, images, &[], cache_dir, engines, source_benign, opts)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn preview_source_page(
+    ctx: &SnapshotContext,
+    model: Arc<PageModel>,
+    edits: &[TextEditIn],
+    images: &[ImageEditIn],
+    artwork: &[super::native_paint::NativePaintEdit],
+    cache_dir: &Path,
+    engines: &Engines,
+    source_benign: &[String],
+    opts: &RunOpts<'_>,
+) -> Result<PreviewResult, AppError> {
     let page_index = model.page_index;
-    let outcome = plan_page_with_images(ctx, &model, edits, images)?;
+    let outcome = plan_source_page(ctx, &model, edits, images, artwork)?;
     let source_page = SourcePage::of(&model);
     drop(model);
     let mut warnings = verdict_warnings(page_index, &outcome.verdicts);
@@ -251,7 +268,8 @@ pub fn preview_page(
     write_once(&source, &ctx.snap.bytes)?;
     let page_1 = page_index.saturating_add(1);
     let extracted = cache_dir.join(format!("p{page_1}.pdf"));
-    extract_page(engines, &source, page_1, &extracted, opts)?;
+    let keep_layers = ctx.doc().catalog().is_ok_and(|c| c.has(b"OCProperties"));
+    extract_page(engines, &source, keep_layers, page_1, &extracted, opts)?;
     let work = cache_dir.join(format!("preview-{}", nonce()));
     std::fs::create_dir_all(&work).map_err(io("OffPDF could not create a preview folder."))?;
     let result = patch_and_prove(
@@ -309,7 +327,7 @@ fn patch_and_prove(
     if check_page_map(&snap, &pages).is_err() {
         return gone("the extracted page reads differently");
     }
-    let p_ctx = SnapshotContext::new(snap);
+    let mut p_ctx = SnapshotContext::new(snap);
     let p_model = build_page_model(&p_ctx, 0, cancel_flag(opts))?;
     if !same_page(source_page, &p_model) {
         return gone("the extracted page differs from the source page");
@@ -324,7 +342,8 @@ fn patch_and_prove(
         }
     };
     let update = work.join("update.json");
-    write_update_json(&updates, p_ctx.doc().max_id, &update)?;
+    let patch = super::image_resources::ResourcePatch::stage(&mut p_ctx, [(0, plan)], extracted, engines, opts)?;
+    write_update_with_resources(&updates, p_ctx.doc().max_id, patch.objects, &update)?;
     let staged = work.join("preview.pdf");
     if let Err(e) = apply_update(engines, extracted, &update, &staged, source_benign, opts) {
         return match page_problem_of(&e) {

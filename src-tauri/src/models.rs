@@ -36,6 +36,7 @@ pub struct OutlineItem {
 #[serde(rename_all = "camelCase")]
 pub struct ImagePreview {
     pub data_url: String,
+    pub sha256: String,
     pub width: u32,
     pub height: u32,
 }
