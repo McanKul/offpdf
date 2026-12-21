@@ -2,12 +2,16 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeSourceTextObject, previewSignature, type SourceTextObject } from "@/lib/editor";
+import {
+  makeSourceImageObject, makeSourceTextObject, previewSignature, toImageEditIn, toTextEditIn,
+  type SourcePaintObject, type SourceTextObject,
+} from "@/lib/editor";
+import type { NativePaintEdit } from "@/lib/editor/nativePaint";
 import type { AppError, ImageEditIn, TextEditIn, TextPreview } from "@/lib/types";
 
 const backend = vi.hoisted(() => ({
   previewTextEdits: vi.fn<
-    (path: string, fp: string, page: number, edits: TextEditIn[], images: ImageEditIn[]) => Promise<unknown>
+    (path: string, fp: string, page: number, edits: TextEditIn[], images: ImageEditIn[], artwork?: NativePaintEdit[]) => Promise<unknown>
   >(),
 }));
 vi.mock("@/lib/tauriCommands", () => backend);
@@ -67,6 +71,13 @@ function mount(args: TextPreviewArgs) {
 }
 
 const base = { path: "/a.pdf", fingerprint: "fp", sourcePageIndex: 0 };
+const source = { sourceFingerprint: "fp", sourcePageIndex: 0 };
+const rect = { x: 50, y: 120, w: 60, h: 35 };
+const native = (fill: string): SourcePaintObject => ({
+  id: "paint", kind: "sourcePaint", pageIndex: 0, ...source, rect, locked: true,
+  artwork: [{ locator: "vector", fill }],
+});
+const photo = makeSourceImageObject("p", 0, rect, { ...source, locator: "photo", move: { x: 5, y: 0 } });
 
 beforeEach(() => {
   backend.previewTextEdits.mockReset();
@@ -79,6 +90,86 @@ afterEach(() => {
 });
 
 describe("useTextPreview", () => {
+  it("includes committed artwork and images on draft requests unless explicitly cleared", async () => {
+    const paint = native("#657483");
+    const objects = [change("r1", "A")];
+    backend.previewTextEdits.mockResolvedValue(preview("MIXED"));
+    mount({ ...base, objects, images: [photo], paint });
+    await act(async () => {});
+    expect(backend.previewTextEdits).toHaveBeenLastCalledWith(base.path, "fp", 0,
+      objects.map(toTextEditIn), [toImageEditIn(photo)], paint.artwork);
+    const draft = [toTextEditIn(change("r1", "B"))];
+    await hook.request(draft);
+    expect(backend.previewTextEdits).toHaveBeenLastCalledWith(base.path, "fp", 0,
+      draft, [toImageEditIn(photo)], paint.artwork);
+    await hook.request([], [], []);
+    expect(backend.previewTextEdits).toHaveBeenLastCalledWith(base.path, "fp", 0, [], []);
+    const alternate = native("#000000").artwork;
+    await hook.request([], [], alternate);
+    expect(backend.previewTextEdits).toHaveBeenLastCalledWith(base.path, "fp", 0, [], [], alternate);
+    expect(decode(hook.bytes)).toBe("pdf:MIXED");
+  });
+
+  it("keys each layer independently and restores artwork after the final text and photo edits are undone", async () => {
+    const paint = native("#657483");
+    const words = [change("r1", "A")];
+    const mixed = { ...base, objects: words, images: [photo], paint };
+    const onlyPaint = { ...base, objects: [], paint };
+    mount({ ...base, objects: [] });
+    act(() => hook.seed(previewSignature([], [], paint.artwork), preview("PAINT")));
+    render(onlyPaint);
+    expect(decode(hook.bytes)).toBe("pdf:PAINT");
+    act(() => hook.seed(previewSignature(words, [], paint.artwork), preview("WITH TEXT")));
+    render({ ...onlyPaint, objects: words });
+    expect(decode(hook.bytes)).toBe("pdf:WITH TEXT");
+    act(() => hook.seed(previewSignature(words, [photo], paint.artwork), preview("ALL")));
+    render(mixed);
+    expect(decode(hook.bytes)).toBe("pdf:ALL");
+    backend.previewTextEdits.mockResolvedValueOnce(preview("RECOLORED"));
+    render({ ...mixed, paint: native("#000000") });
+    await act(async () => {});
+    expect(decode(hook.bytes)).toBe("pdf:RECOLORED");
+    render(mixed);
+    expect(decode(hook.bytes)).toBe("pdf:ALL");
+    render(onlyPaint);
+    expect(decode(hook.bytes)).toBe("pdf:PAINT");
+    expect(backend.previewTextEdits).toHaveBeenCalledTimes(1);
+    render({ ...base, objects: [] });
+    expect(hook.status).toBe("idle");
+    expect(hook.bytes).toBeNull();
+  });
+
+  it("rejects a late candidate and old seed even if undo has returned to the same paint signature", async () => {
+    const first = { ...base, objects: [], paint: native("#657483") };
+    const next = { ...first, paint: native("#ff0000") };
+    const late = deferred<unknown>();
+    backend.previewTextEdits.mockResolvedValueOnce(preview("A"))
+      .mockReturnValueOnce(late.promise).mockResolvedValueOnce(preview("B"));
+    mount(first);
+    await act(async () => {});
+    const prior = hook;
+    const candidate = hook.request([]);
+    render(next);
+    await act(async () => {});
+    render(first);
+    late.resolve(preview("LATE"));
+    await expect(candidate).rejects.toThrow("page changed");
+    act(() => prior.seed(previewSignature([], [], first.paint.artwork), preview("OLD SEED")));
+    expect(decode(hook.bytes)).toBe("pdf:A");
+    expect(backend.previewTextEdits).toHaveBeenCalledTimes(3);
+  });
+
+  it("never reuses a combined proof on another listing of the same page", async () => {
+    const paint = native("#657483");
+    backend.previewTextEdits.mockResolvedValueOnce(preview("FIRST"));
+    mount({ ...base, objects: [], paint, pageIndex: 0 });
+    await act(async () => {});
+    render({ ...base, objects: [], paint: { ...paint, pageIndex: 2 }, pageIndex: 2 });
+    expect(hook.status).toBe("pending");
+    expect(hook.bytes).toBeNull();
+    expect(backend.previewTextEdits).toHaveBeenCalledTimes(2);
+  });
+
   it("no changes ⇒ no bytes (the original render) and no call", () => {
     mount({ ...base, objects: [] });
     expect(hook.bytes).toBeNull();

@@ -218,6 +218,13 @@ pub fn inflate_end(data: &[u8], cap: usize) -> Result<usize, DecodeError> {
     Ok(consumed)
 }
 
+/// Validate one complete zlib stream without allocating the decoded pixel plane.
+/// Unlike inline image parsing, an XObject cannot have a trailing payload.
+pub(super) fn inflate_exact(data: &[u8], expected: usize) -> bool {
+    matches!(inflate_run(data, expected, |_| {}), Ok((size, used))
+        if size == expected && used == data.len())
+}
+
 fn is_pdf_whitespace(b: u8) -> bool {
     matches!(b, 0 | 9 | 10 | 12 | 13 | 32)
 }

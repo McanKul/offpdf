@@ -122,7 +122,7 @@ impl TextReason {
             R::ZeroSize => ("No visible size", "This text is drawn at zero size."),
             R::Vertical => ("Vertical text", "This text runs top to bottom. Only lines that read across the page can be changed."),
             R::MirroredText => ("Mirrored text", "This text is drawn mirrored, so new letters can't be placed the same way."),
-            R::RotatedText => ("Turned at an angle", "This line doesn't run straight across the page as shown. Only level lines can be changed."),
+            R::RotatedText => ("Turned at an angle", "This text is at an unsupported angle."),
             R::SkewedText => ("Tilted line", "This line's baseline is tilted by the page layout, so it can't be changed safely."),
             R::Clipped => ("Partly cut off", "Part of this text is cut off by the page edge or a clipping area, so a change might not show."),
             R::OptionalContent => ("On a layer", "This text is on a layer that is hidden or depends on viewer settings, so a change might not show."),

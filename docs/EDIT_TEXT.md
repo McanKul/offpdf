@@ -143,8 +143,9 @@ letter it cannot draw before you commit.
 - Inline images are measured exactly when their length can be proven; text drawn
   after an inline image whose end is only guessed is refused (`INLINE_IMAGE`).
 - `/Rotate` 0, 90, 180 and 270 and offset CropBoxes are supported. Orientation
-  is judged as displayed: text that reads level on screen is editable, including
-  landscape pages made by rotation and synthetic italic (shear up to 0.5).
+  is judged as displayed. Horizontal lines can include synthetic italic
+  (shear up to 0.5). For 90°, 180° and 270° text the engine must prove a
+  perpendicular, non-reflected pair of axes with positive type size and scale.
 - `/UserUnit` other than 1, unreadable page boxes and non-integer rotations
   refuse the page (`GEOMETRY`).
 - Text render modes 0, 1 and 2 are editable (colour only for mode 0).
@@ -200,7 +201,7 @@ the page shows one banner instead of outlines.
 | `ZERO_SIZE` | run | `Tf 0`, `Tz 0` or a singular text matrix | no visible size | No visible size | This text is drawn at zero size. |
 | `VERTICAL` | run | Vertical writing (`Identity-V`, a `-V` CMap, `/WMode 1`) | vertical text | Vertical text | This text runs top to bottom. Only lines that read across the page can be changed. |
 | `MIRRORED_TEXT` | run | Exactly one axis flipped as displayed (negative `Tz`, mirrored `Tm`) | mirrored | Mirrored text | This text is drawn mirrored, so new letters can't be placed the same way. |
-| `ROTATED_TEXT` | run | Not level as displayed: upside down or turned at an angle | turned at an angle | Turned at an angle | This line doesn't run straight across the page as shown. Only level lines can be changed. |
+| `ROTATED_TEXT` | run | Unsupported orientation, such as an off-axis shear | turned at an angle | Turned at an angle | This text is at an unsupported angle. |
 | `SKEWED_TEXT` | run | Neither level, mirrored nor a pure rotation as displayed: a tilted baseline or a slant beyond 0.5 | tilted line | Tilted line | This line's baseline is tilted by the page layout, so it can't be changed safely. |
 | `CLIPPED` | run | Ink box outside the visible page box (CropBox ∩ MediaBox), or cut by a clip that is not a set of rectangles containing it | partly cut off | Partly cut off | Part of this text is cut off by the page edge or a clipping area, so a change might not show. |
 | `OPTIONAL_CONTENT` | run | Inside optional content that is hidden by default, a membership dictionary or an unresolvable group | on a layer | On a layer | This text is on a layer that is hidden or depends on viewer settings, so a change might not show. |
@@ -238,10 +239,95 @@ the rest are not offered. In priority order: `INLINE_IMAGE`, `NESTED_FORM`,
 To move an image, Edit PDF inserts a translation (`q 1 0 0 1 dx dy cm`) before
 that occurrence's `Do` and a `Q` after it. The image's bytes and its XObject are
 never rewritten, so other occurrences of the same image stay where they were.
-Inline images, images inside a Form XObject, complex clips, masked images,
-transformed images, shared content streams, and moves that leave the visible
-page (`TEXT_OUTSIDE_VISIBLE_AREA`) are refused. The moved occurrence is
-re-walked and verified like a text edit before Save writes the new file.
+The occurrence editor can move a transparent picture if the walker verifies
+both the image and its separate, matching mask. Supported inputs are 8-bit
+DeviceRGB or DeviceGray with an 8-bit grayscale `/SMask` or a 1-bit image
+`/Mask`, uncompressed or Flate-compressed. A graphics-state soft mask is
+different: it can affect other objects and cannot move with the picture.
+Inline images, images inside a Form XObject, complex clips, unverified masks
+or transforms, shared content streams and moves outside the visible page
+(`TEXT_OUTSIDE_VISIBLE_AREA`) are refused. The moved occurrence is re-walked
+and verified like a text edit before Save writes the new file.
+
+To change what appears on top, open **PDF artwork** in Select. Drag the
+handle of a photo above or below another photo or a text block in the same
+section. This changes the drawing order, not the photo's position or
+resolution. Text blocks keep their reading order. Covering text with an
+image is **not redaction**: the text can still be selected and extracted.
+
+On the page, drag an editable text block or photo to move it, or select it
+and use the arrow keys (Shift for 10 pt). Drag a photo's corner to resize
+it. Proportions are locked by default; Shift temporarily reverses the lock
+unless the photo requires uniform scaling. Use the position and size fields
+for exact values measured from the top left of the visible page.
+
+Double-click a paragraph to edit it, or a photo to open its image tools.
+While dragging, pause to preview the actual PDF. Escape cancels the drag.
+If a drawing command covers only part of a paragraph, switch to **Lines**
+in **PDF layers** to work with individual lines. Keep groups created in **PDF layers**
+together by moving them in that view.
+
+In **PDF artwork**, Shift-click shapes, text and images on the page or in
+the list to move them together. Click **Group** (Ctrl/⌘+G) to reselect
+the set with a single click. Drag any member or focus it on the page and
+use the arrow keys. The move is checked and undone as one change. If one
+member cannot move, the others stay in place too.
+
+Drag a corner of the selection to resize it proportionally around the
+opposite corner. For an exact adjustment, enter a percentage under **Scale
+from center** and press Enter or **Apply**. The percentage is relative to
+the current size: 80% followed by 125% returns to the starting size. You
+can scale a temporary selection without grouping it first.
+
+Text stays selectable. Font sizes, line spacing, complete paragraph frames,
+image placements and vector geometry scale together without reflowing the
+text or resampling the images. Select the whole paragraph when its wrap
+width was customized. A fixed-size font, text outside 4–144 pt, an image
+smaller than 1 pt or a failed PDF preview prevents the entire resize.
+Escape cancels a drag; Undo restores the previous size in one step.
+
+**Left 90°** and **Right 90°** turn the selection about its center.
+If necessary the whole group slides onto the page. If it cannot fit, scale
+it down first. Text stays PDF text, not a screenshot. Ungroup before editing
+an individual member. Use **Edit rotated text** to replace the words in an
+eligible turned line, including after reopening. The text panel preserves
+the line count, baseline origins and orientation. Automatic reflow and rich
+selection formatting are unavailable in that panel. A change still has to
+pass the PDF preview, glyph, visible-area and readback checks.
+This also works for eligible lines already printed at intermediate angles,
+not just quarter turns. Click a word along the tilted baseline to select it.
+The input stays upright; the text on the page keeps its original angle.
+
+**Duplicate** (Ctrl/⌘+D) makes an independent set of added layers. To reuse
+it on another page, **Copy** (Ctrl/⌘+C), change pages and **Paste** (Ctrl/⌘+V).
+The clipboard stays in this editor. Each ordinary text line becomes a new
+box in the editor font; glyphs and wrapping are checked before insertion.
+Eligible embedded images are copied from their own pixels, including
+transparency, never from a page screenshot. Simple solid rectangles stay
+shapes. Supported paths keep their curves, subpaths, winding rule, stroke
+style and dashes as editable vector layers. The clipboard contains numeric
+geometry, never a PDF program. Unsupported masks, patterns, transformed
+pens and incomplete selections cannot be copied in part.
+The added layers can be rotated together, or ungrouped and edited separately.
+
+For finer changes, select a single outline in **PDF artwork** or an added
+vector layer and choose **Edit points**. Drag a square to reposition its
+anchor or a round handle to reshape the curve. Alt/Option moves the anchor
+without its handles. Arrow keys nudge a focused point; Shift takes larger
+steps. Escape cancels an active drag. Each completed drag is one undo step.
+**Split** inserts a midpoint without changing the curve. **Curve** and
+**Straighten** change the segment ending at the selected node. **Remove**
+removes that segment if the remaining subpath is valid. To work beyond the
+current bounds, resize the object first.
+
+An isolated axial or radial gradient with its own rectangular clip can be
+moved, resized or turned in **PDF artwork**. Its PDF shading, clip and any
+supported local soft mask travel together. The editor does not convert the
+gradient to a bitmap or change the gradient stops.
+
+Choose **Ungroup** (Ctrl/⌘+Shift+G) before changing an individual member
+or its stacking order. Group membership lasts for the editing session;
+the saved PDF contains the new positions, not an OffPDF group.
 
 The codes are append-only from this release. The single source of truth is
 [`src/lib/editor/text-reasons.json`](../src/lib/editor/text-reasons.json); see

@@ -5,6 +5,9 @@
 //! walk's budget while the Form runs (`budget::ModelBudget` scratch), its paints and records for
 //! good.
 
+mod alpha;
+
+pub(super) use alpha::AlphaPlanes;
 use super::budget::{lex_ops, MODEL_SIZE};
 use super::{Exec, Frame, PaintKind, PaintRecord, Stop, WalkMode, Walked, Walker, XObjectUse};
 use crate::pdf_engine::text_edit::context::{resolve, Lookup, Res};
@@ -47,6 +50,7 @@ struct XObj<'a> {
     id: ObjectId,
     stream: &'a Stream,
     shared_path: bool,
+    verified_plane: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -67,6 +71,7 @@ impl<'a> Walker<'a> {
             id,
             stream,
             shared_path,
+            verified_plane: false,
         })
     }
 
@@ -76,7 +81,7 @@ impl<'a> Walker<'a> {
             .first()
             .and_then(Operand::as_name)
             .unwrap_or_default();
-        let x = self.xobject(frame, name)?;
+        let mut x = self.xobject(frame, name)?;
         let subtype = x
             .stream
             .dict
@@ -88,6 +93,12 @@ impl<'a> Walker<'a> {
                 let hash = self.stream_hash(x.id)?;
                 self.mem.hold(name.len())?;
                 let masked = ex.gs.gs.soft_mask || image_masked(self.doc, &x.stream.dict);
+                if masked && !ex.gs.gs.soft_mask && frame.depth == 0 {
+                    x.verified_plane = self.alpha_planes.proven(self.doc, &x);
+                }
+                // Keep #33's conservative classification for external PDFs. A
+                // resource name alone never proves that a mask is safe.
+                let masked = masked && !(name.starts_with(b"OffPDFImage") && x.verified_plane);
                 let bbox = transform_rect(&ex.gs.ctm, UNIT_SQUARE);
                 self.push_paint(
                     frame,
@@ -124,6 +135,11 @@ impl<'a> Walker<'a> {
         self.mem
             .hold(frame.chain.len() * std::mem::size_of::<ObjectId>())?;
         let paint = PaintRecord {
+            local_crop: if frame.joined && frame.depth == 0 && matches!(kind, PaintKind::ImageXObject {..}) {
+                let crop = isolated_crop(frame.bytes, ex, op);
+                if crop.is_some() { self.mem.hold(std::mem::size_of::<super::LocalCrop>())?; }
+                crop.map(Box::new)
+            } else { None },
             seq,
             depth: frame.depth,
             kind,
@@ -136,6 +152,7 @@ impl<'a> Walker<'a> {
             xobject: x.map(|x| XObjectUse {
                 id: x.id,
                 shared_path: x.shared_path,
+                verified_plane: x.verified_plane,
             }),
         };
         self.mem.push(&mut self.paints, paint)
@@ -462,16 +479,52 @@ fn clip_with(clip: &ClipState, m: &Matrix, bbox: [f64; 4]) -> ClipState {
     }
 }
 
+/// Recognize only our balanced, single-paint crop. The marker is not trusted:
+/// limit the look-back, require the exact emitted grammar and match the actual
+/// clip and graphics stack, including any enclosing clip, before re-editing.
+fn isolated_crop(bytes:&[u8], ex:&Exec, op:&Op) -> Option<super::LocalCrop> {
+    let actual = match ex.gs.clip {
+        ClipState::Rect(rect) => rect,
+        ClipState::Complex if !axis_aligned(&ex.gs.ctm) => {
+            let (end, rect) = ex.last_rectangle?;
+            if end + 1 != op.span.start {return None;}
+            rect
+        }
+        _ => return None,
+    };
+    let parent = &ex.stack.last()?.0;
+    if parent.ctm != ex.gs.ctm || matches!(parent.clip,ClipState::Complex) { return None; }
+    let start = op.span.start.saturating_sub(128);
+    let prefix = bytes.get(start..op.span.start)?.strip_suffix(b" re W n\n")?;
+    let pos = prefix.iter().rposition(|b|*b==b'\n')?;
+    let head = b"\nq\n%OffPDF-Crop\n";
+    if !prefix.get(..=pos)?.ends_with(head) || !bytes.get(op.span.end..)?.starts_with(b"\nQ\n") { return None; }
+    let mut numbers = std::str::from_utf8(prefix.get(pos.checked_add(1)?..)?).ok()?.split(' ');
+    let mut region = [0.;4];
+    for v in &mut region {
+        let raw = numbers.next()?;
+        *v = raw.parse::<f64>().ok()?;
+        if !(0.0..=1.0).contains(v) || raw != format!("{v:.12}") { return None; }
+    }
+    let [x,y,w,h] = region;
+    if numbers.next().is_some() || w <= 0. || h <= 0. || x+w>1.+1e-9 || y+h>1.+1e-9 {return None;}
+    let region = [x,y,x+w,y+h];
+    let visible = transform_rect(&ex.gs.ctm, region);
+    if actual.iter().zip(visible).any(|(a,b)| (a-b).abs() > 0.00001) { return None; }
+    Some(super::LocalCrop { span:start+pos+1-head.len()..op.span.end+3, region, parent:parent.clip.clone() })
+}
+
 /// `/SMask` (other than `/None`), `/Mask` or `/ImageMask true` on an image.
 fn image_masked(doc: &lopdf::Document, dict: &Dictionary) -> bool {
-    let smask = dict
-        .get(b"SMask")
-        .ok()
-        .and_then(|o| resolve(doc, o))
-        .is_some_and(|(_, o)| o.as_name().ok() != Some(b"None"));
-    let image_mask = matches!(
-        dict.get(b"ImageMask").ok().and_then(|o| resolve(doc, o)),
-        Some((_, Object::Boolean(true)))
-    );
-    smask || dict.has(b"Mask") || image_mask
+    // An unresolved or malformed mask is never equivalent to an absent one.
+    dict.has(b"Mask")
+        || dict.get(b"SMask").is_ok_and(|o| {
+            !matches!(resolve(doc, o), Some((_, Object::Name(n))) if n == b"None")
+        })
+        || dict.get(b"ImageMask").is_ok_and(|o| {
+            !matches!(resolve(doc, o), Some((_, Object::Boolean(false))))
+        })
+        || dict.get(b"SMaskInData").is_ok_and(|o| {
+            !matches!(resolve(doc, o), Some((_, Object::Integer(0))))
+        })
 }

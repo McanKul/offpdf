@@ -28,6 +28,7 @@ import type {
   SplitMode,
   ImageEditIn,
   PageText,
+  TextFont,
   TextEditIn,
   TextPreview,
   TextSourceInfo,
@@ -39,7 +40,8 @@ import type {
   ModelRequirements,
 } from "./types";
 import { toAppError } from "./types";
-import type { EditDocument, FormField, FormValue } from "./editor";
+import type { ExportDocument } from "./editor/types";
+import type { FormField, FormValue } from "./editor";
 
 /** Generate a unique job id on the frontend (passed into every operation). */
 export function newJobId(): string {
@@ -68,6 +70,14 @@ export function pickOutputFolder(): Promise<string | null> {
 
 export function pickImageFile(): Promise<string | null> {
   return invoke<string | null>("pick_image_file");
+}
+
+export function copyPdfPicture(inputPath: string, fingerprint: string, pageIndex: number, locator: string) {
+  return invoke<string>("copy_pdf_picture", { inputPath, fingerprint, pageIndex, locator });
+}
+
+export function measureCopiedText(lines: string[]) {
+  return invoke<number[]>("measure_copied_text", { lines });
 }
 
 export function previewImage(path: string): Promise<ImagePreview> {
@@ -272,8 +282,8 @@ export function pdfText(inputPath: string): Promise<string[]> {
 }
 
 /** One page as a standalone PDF (base64) for true-vector zoom; null if too big. */
-export function pagePdf(inputPath: string, page: number): Promise<string | null> {
-  return invoke<string | null>("page_pdf", { inputPath, page });
+export function pagePdf(inputPath: string, page: number, keepLayers = false): Promise<string | null> {
+  return invoke<string | null>("page_pdf", { inputPath, page, ...(keepLayers ? { keepLayers } : {}) });
 }
 
 /** A PDF's bookmarks/outline (flattened); empty if none or file too large. */
@@ -340,6 +350,15 @@ export function openTextSource(inputPath: string): Promise<TextSourceInfo> {
 }
 
 /** Lines on one page (0-based `pageIndex` in the source file) and whether each can be changed. STALE if the file changed. */
+export interface DeviceFontChoice { key: string; displayName: string; bytes: number }
+export function listDeviceFonts(): Promise<DeviceFontChoice[]> {
+  return invoke<DeviceFontChoice[]>("list_device_fonts").catch(rejectAsAppError);
+}
+
+export function deviceFontMetrics(key: string): Promise<TextFont> {
+  return invoke<TextFont>("device_font_metrics", { key }).catch(rejectAsAppError);
+}
+
 export function inspectTextPage(inputPath: string, fingerprint: string, pageIndex: number): Promise<PageText> {
   return invoke<PageText>("inspect_text_page", { inputPath, fingerprint, pageIndex }).catch(rejectAsAppError);
 }
@@ -351,6 +370,7 @@ export function previewTextEdits(
   pageIndex: number,
   edits: TextEditIn[],
   images: ImageEditIn[] = [],
+  artwork?: import("./editor/nativePaint").NativePaintEdit[],
 ): Promise<TextPreview> {
   return invoke<TextPreview>("preview_text_edits", {
     inputPath,
@@ -358,6 +378,7 @@ export function previewTextEdits(
     pageIndex,
     edits,
     images,
+    ...(artwork && { artwork }),
   }).catch(rejectAsAppError);
 }
 
@@ -366,11 +387,16 @@ export function releaseTextSource(inputPath: string): Promise<void> {
   return invoke<void>("release_text_source", { inputPath }).catch(rejectAsAppError);
 }
 
+/** Proof a single page using the same content stream order as the final save. */
+export function previewLayerOrder(path: string, pageIndex: number, fingerprint: string, document: ExportDocument) {
+  return invoke<string>("preview_layer_order", { path, pageIndex, fingerprint, document }).catch(rejectAsAppError);
+}
+
 export function editPdfOverlays(
   jobId: string,
   outputPath: string,
   groups: PageGroup[],
-  document: EditDocument,
+  document: ExportDocument,
   incompleteSourcePaths: string[] = [],
   formValues: FormValue[] = [],
   flattenForm = false,

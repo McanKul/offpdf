@@ -21,6 +21,10 @@ pub struct MarkedNode {
 }
 
 impl MarkedStack {
+    pub fn has_hidden_content(&self) -> bool {
+        self.iter().any(|m| matches!(m.oc, Some(super::OcState::Hidden | super::OcState::Unknown)))
+    }
+
     pub fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |n| n.len)
     }

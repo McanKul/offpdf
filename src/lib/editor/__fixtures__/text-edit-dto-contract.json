@@ -1,7 +1,29 @@
 {
+  "NativePaint": {
+    "copyFill": true,
+    "copyPath": {
+      "path": {
+        "commands": [[0.0, 0.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0], [3.0]],
+        "evenOdd": false,
+        "lineCap": 0,
+        "lineJoin": 0,
+        "miterLimit": 10.0,
+        "dash": [],
+        "dashOffset": 0.0
+      }
+    },
+    "locator": "p1:sample:0:10-21",
+    "moveBounds": { "x": 10.0, "y": 20.0, "w": 120.0, "h": 130.0 },
+    "members": [],
+    "kind": "rectangle",
+    "stack": "s1",
+    "rank": 0,
+    "rect": { "x": 12.0, "y": 23.0, "w": 45.0, "h": 60.0 },
+    "fill": "#334455",
+    "stroke": null
+  },
   "PageText": {
     "fingerprint": "0123456789abcdef-4d2",
-    "images": [],
     "fonts": [
       {
         "alphabet": " 0267I",
@@ -58,6 +80,17 @@
           500.0
         ],
         "wordSpace": false
+      }
+    ],
+    "artwork": [],
+    "hasOptionalContent": true,
+    "images": [],
+    "layers": [
+      {
+        "members": [
+          "t1:0123456789abcdef-4d2:0:120-161"
+        ],
+        "name": "Visible layer"
       }
     ],
     "pageIndex": 0,

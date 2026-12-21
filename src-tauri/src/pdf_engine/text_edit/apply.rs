@@ -87,12 +87,25 @@ pub(crate) fn update_json(updates: &[PartUpdate], max_object_id: u32) -> Value {
 }
 
 /// Writes the update JSON (≤ `UPDATE_JSON_MAX_BYTES`, else "too large to verify").
+#[cfg(test)]
 pub fn write_update_json(
     updates: &[PartUpdate],
     max_object_id: u32,
     out: &Path,
 ) -> Result<(), AppError> {
-    let bytes = serde_json::to_vec(&update_json(updates, max_object_id))
+    write_update_with_resources(updates, max_object_id, Map::new(), out)
+}
+
+pub(super) fn write_update_with_resources(
+    updates: &[PartUpdate], max_object_id: u32, resources: Map<String,Value>, out: &Path,
+) -> Result<(),AppError> {
+    let mut data = update_json(updates,max_object_id);
+    let objects = data.pointer_mut("/qpdf/1").and_then(Value::as_object_mut)
+        .ok_or_else(|| verify_failed("invalid update"))?;
+    for (key,value) in resources {
+        if objects.insert(key,value).is_some() {return Err(verify_failed("overlapping resource updates"));}
+    }
+    let bytes = serde_json::to_vec(&data)
         .map_err(|e| verify_failed(&format!("update JSON: {e}")))?;
     if bytes.len() > UPDATE_JSON_MAX_BYTES {
         return Err(verify_failed("too large to verify: update JSON"));

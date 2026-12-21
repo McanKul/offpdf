@@ -31,6 +31,19 @@ function change(pageIndex: number, sourcePageIndex: number, fingerprint = "fp-a"
 }
 
 describe("textSaveGuard", () => {
+  it("checks the source behind a placed layer, even without text edits", () => {
+    const rect = { x: 0, y: 0, w: 40, h: 24 };
+    const placed = { ...makeRectObject("box", 1, rect),
+      layerSlot: { below: 0, sourcePageIndex: 1, sourceFingerprint: "fp-a" } };
+    const input = { objects: [placed], refs: REFS, sources: SOURCES };
+    expect(textSaveGuard(input)).toBeNull();
+    expect(textSaveGuard({ ...input, sources: { [A]: ready("changed") } })).not.toBeNull();
+    expect(textSaveGuard({ ...input, refs: [ref(A, 2), ref(A, 1)] })).not.toBeNull();
+    expect(textSaveGuard({ ...input, refs: [...REFS, ref(A, 2)] })).not.toBeNull();
+    expect(textSaveGuard({ ...input, objects: [placed, makeRedactObject("r", 1, rect)] })).not.toBeNull();
+    expect(textSaveGuard({ ...input, objects: [placed, makeRedactObject("r", 0, rect)] })).toBeNull();
+  });
+
   it("passes with no text changes, whatever the sources say", () => {
     expect(textSaveGuard({ objects: [makeRectObject("r", 0, { x: 0, y: 0, w: 5, h: 5 })], refs: REFS, sources: {} })).toBeNull();
   });

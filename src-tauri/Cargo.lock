@@ -2535,13 +2535,14 @@ dependencies = [
 
 [[package]]
 name = "offpdf"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "fs2",
  "heifer",
  "image",
  "lopdf",
+ "memchr",
  "serde",
  "serde_json",
  "sha2",

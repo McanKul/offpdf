@@ -66,6 +66,8 @@ export interface ImagePreview {
   dataUrl: string;
   width: number;
   height: number;
+  /** Digest of the original file, not the bounded preview bitmap. */
+  sha256: string;
 }
 
 /** Visual page-comparison result (Rust `DiffResult`). */
@@ -273,6 +275,8 @@ export interface TextRun {
   /** `chars + 1` distances along `dir` from `origin` (user units). */
   caretOffsets: number[];
   editable: boolean;
+  /** Verified translation of the original operators only; no text/style edits. */
+  moveOnly?: boolean;
   reason: TextReason | null;
   /** Present iff editable. */
   metrics: TextRunMetrics | null;
@@ -295,6 +299,10 @@ export interface TextFont {
 }
 /** One image already painted by the page, which Edit PDF can move (issue #129). */
 export interface ImageOccurrence {
+  /** Verified saved crop: visible fractions along the page's unrotated axes. */
+  savedCrop?: [number, number];
+  /** A reopened free-angle frame may move, scale uniformly, or be removed. */
+  tilted?: boolean;
   /** Box of the painted unit square in unrotated user space. */
   rect: TextRect;
   /** Source-bound v2 locator Save accepts back. */
@@ -302,9 +310,10 @@ export interface ImageOccurrence {
   /** The planner's policy: a reused image is movable (only this occurrence changes). */
   movable: boolean;
   /** Why it can't be moved, when it can't. */
-  reason: TextReason | null;
+  reason: TextReason | "MASKED_IMAGE" | "SHARED_XOBJECT" | "TRANSFORMED_IMAGE" | null;
 }
 export interface PageText {
+  artwork?: import("./editor/nativePaint").NativePaint[];
   fingerprint: string;
   /** 0-based page in the source file. */
   pageIndex: number;
@@ -312,10 +321,29 @@ export interface PageText {
   runs: TextRun[];
   /** Directly painted image occurrences (not text). */
   images: ImageOccurrence[];
+  /** Even a page without editable objects may have hidden vector layers. */
+  hasOptionalContent?: boolean;
+  /** Visible PDF optional-content groups, keyed by the existing run IDs / image locators. */
+  layers?: { name: string; members: string[] }[];
   fonts: TextFont[];
 }
+/** Half-open range in Unicode scalars, never browser UTF-16 offsets. */
+export interface InlineTextStyle {
+  start: number;
+  end: number;
+  sizePt?: number;
+  fill?: string;
+  fontKey?: string;
+}
 /** Only fields that differ from the run's current style. */
-export interface SourceTextStyle { sizePt?: number; face?: TextFace; fill?: string; letterSpacingPt?: number }
+export interface SourceTextStyle {
+  /** Clockwise quarter turns around the translated PDF baseline origin. */
+  turn?: number;
+  sizePt?: number; face?: TextFace; fill?: string; letterSpacingPt?: number;
+  /** Only present when the last source run carries additional native lines. */
+  lineHeightPt?: number;
+  spans?: InlineTextStyle[];
+}
 export interface TextEditIn {
   runId: string;
   originalText: string;
@@ -324,10 +352,25 @@ export interface TextEditIn {
   /** Unrotated user-space displacement of the line, omitted when it stays put. */
   move?: TextVec;
 }
-/** One image move: the occurrence's locator and its unrotated user-space displacement. */
+/** One occurrence only. Turn clockwise in quarter turns (0–3), then flip in
+ * visible page axes, then crop in normalized top-left coordinates. */
+export interface ImageEffects {
+  /** Restore only a previously verified, isolated OffPDF picture crop. */
+  revealOriginal?: boolean;
+  replacement?: { path: string; sha256: string };
+  turn?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  crop?: { x: number; y: number; w: number; h: number };
+  /** A standalone removal replaces all other edits to this occurrence. */
+  remove?: boolean;
+}
+/** Placement is in unrotated PDF points, independent of the visible effects. */
 export interface ImageEditIn {
   locator: string;
   move: TextVec;
+  size?: { w: number; h: number };
+  effects?: ImageEffects;
 }
 export type TextStyleField = "size" | "face" | "colour";
 export interface TextEditVerdict {
@@ -341,7 +384,7 @@ export interface TextEditVerdict {
   detail: string | null;
   deltaPt: number;
   newRect: TextRect | null;
-  /** Caret offsets of the new text (planned advances) when ok. */
+  /** One distance per Unicode scalar boundary, restarting at each new baseline after LF. */
   caretOffsets: number[] | null;
 }
 export interface TextWarning { runId: string; code: TextWarningCode; detail: string | null }

@@ -32,7 +32,11 @@ import {
   type SetSourceTextInput,
   type AlignCommand,
   type SourceImageObject,
+  type SourcePaintObject,
+  type SourceTextObject,
 } from "@/lib/editor";
+import type { LayerSide } from "@/lib/editor/layerOrder";
+import type { FrameChange } from "@/lib/editor/types";
 
 
 function newId(): string {
@@ -115,6 +119,27 @@ export function useEditSession(
     dispatch({ type: "REMOVE_SOURCE_TEXT_FOR_FINGERPRINT", fingerprint });
   }, []);
 
+  const applyMixedOrder = useCallback((
+    plan: import("@/lib/editor/mixedLayers").MixedPlan, object?: import("@/lib/editor").SourcePaintObject,
+  ) => dispatch({ type: "APPLY_MIXED_ORDER", plan, object }), []);
+
+  const applyArtwork = useCallback((
+    pageIndex: number, before: EditObject[], object?: SourcePaintObject,
+  ) => dispatch({ type: "APPLY_ARTWORK", pageIndex, before, object }), []);
+
+  /** Commit verified text, images, artwork and overlay offsets as one undo step. */
+  const applySourcePage = useCallback((
+    pageIndex: number, before: EditObject[], changes?: (SourceTextObject | SourceImageObject)[],
+    offsets?: ReadonlyMap<string, Point>, frame?: FrameChange | FrameChange[],
+    artwork?: SourcePaintObject | null,
+  ) => {
+    dispatch({ type: "APPLY_SOURCE_PAGE", pageIndex, before, changes, offsets, frame, artwork });
+  }, []);
+
+  const groupSelection = useCallback((pageIndex: number, members: string[], ungroup: boolean) => {
+    dispatch({ type: "GROUP", pageIndex, members, id: ungroup ? null : newId() });
+  }, []);
+
   /** Commit one image move (upsert by page and locator). One history step. */
   const setSourceImage = useCallback((object: SourceImageObject) => {
     dispatch({ type: "UPSERT_SOURCE_IMAGE", object });
@@ -133,8 +158,8 @@ export function useEditSession(
   }, []);
 
   const addImage = useCallback(
-    (pageIndex: number, rect: PdfRect, path: string, previewUrl?: string) => {
-      dispatch({ type: "ADD", object: makeImageObject(newId(), pageIndex, rect, path, previewUrl) });
+    (pageIndex: number, rect: PdfRect, path: string, previewUrl?: string, sha256?: string) => {
+      dispatch({ type: "ADD", object: makeImageObject(newId(), pageIndex, rect, path, previewUrl, sha256) });
     },
     [],
   );
@@ -185,10 +210,14 @@ export function useEditSession(
     dispatch({ type: "ADD", object: makeRedactObject(newId(), pageIndex, rect) });
   }, []);
 
-  const addMany = useCallback((objects: EditObject[]) => {
+  const addMany = useCallback((objects: EditObject[], groups?: import("@/lib/editor/types").CanvasGroup[]) => {
     if (objects.length === 0) return;
-    dispatch({ type: "ADD_MANY", objects });
+    dispatch({ type: "ADD_MANY", objects, groups });
   }, []);
+
+  const transformSelection = useCallback((objects: EditObject[]) => {
+    dispatch({ type: "TRANSFORM_SELECTION", objects, before: state.present.objects });
+  }, [state.present.objects]);
 
   const updateObject = useCallback((id: string, patch: Partial<EditObject>) => {
     dispatch({ type: "UPDATE", id, patch });
@@ -277,6 +306,10 @@ export function useEditSession(
     dispatch({ type: "REORDER", id, dir });
   }, []);
 
+  const placeLayer = useCallback((id: string, targetId: string, side: LayerSide) => {
+    dispatch({ type: "REORDER", id, dir: { targetId, side } });
+  }, []);
+
   /** Align the selected objects on the active page. One command is one undo step. */
   const alignSelected = useCallback(
     (command: AlignCommand, activePageIndex: number, geometry: PageGeometry) => {
@@ -355,6 +388,11 @@ export function useEditSession(
     addText,
     addTextStamp,
     setSourceText,
+    applySourcePage,
+    applyArtwork,
+    applyMixedOrder,
+    groupSelection,
+    renameGroup: (id: string, name: string) => dispatch({ type: "NAME_GROUP", id, name }),
     revertSourceText,
     removeSourceTextForFingerprint,
     setSourceImage,
@@ -372,6 +410,7 @@ export function useEditSession(
     addMarkupInk,
     addRedact,
     addMany,
+    transformSelection,
     updateRect,
     updateObject,
     remove,
@@ -383,6 +422,7 @@ export function useEditSession(
     redo,
     reset,
     reorder,
+    placeLayer,
     alignSelected,
     nudgeSelected,
   };

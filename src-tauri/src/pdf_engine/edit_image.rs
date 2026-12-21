@@ -15,6 +15,7 @@ pub const MAX_DOC_IMAGE_PIXELS: u64 = 32_000_000;
 
 #[derive(Debug)]
 pub struct InspectedImage {
+    pub sha256: String,
     pub width: u32,
     pub height: u32,
     pub len: u64,
@@ -23,6 +24,7 @@ pub struct InspectedImage {
 
 #[derive(Debug)]
 pub struct Raster {
+    pub sha256: String,
     pub w: u32,
     pub h: u32,
     pub rgb: Vec<u8>,
@@ -172,7 +174,9 @@ pub fn inspect_image(path: &str) -> Result<InspectedImage, AppError> {
     if width > MAX_IMAGE_EDGE || height > MAX_IMAGE_EDGE {
         return Err(too_large_edge());
     }
+    use sha2::{Digest, Sha256};
     Ok(InspectedImage {
+        sha256: format!("{:x}", Sha256::digest(&bytes)),
         width,
         height,
         len: bytes.len() as u64,
@@ -198,6 +202,10 @@ pub fn decode_bounded(bytes: &[u8]) -> Result<image::DynamicImage, AppError> {
 
 pub fn load_image_rgb(path: &str) -> Result<Raster, AppError> {
     let inspected = inspect_image(path)?;
+    raster_from_inspected(&inspected)
+}
+
+pub(super) fn raster_from_inspected(inspected: &InspectedImage) -> Result<Raster, AppError> {
     let img = decode_bounded(&inspected.bytes)?;
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
@@ -212,6 +220,7 @@ pub fn load_image_rgb(path: &str) -> Result<Raster, AppError> {
         }
     }
     Ok(Raster {
+        sha256: inspected.sha256.clone(),
         w,
         h,
         rgb,

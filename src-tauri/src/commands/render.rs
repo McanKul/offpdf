@@ -116,8 +116,11 @@ pub async fn page_pdf(
     app: tauri::AppHandle,
     input_path: String,
     page: u32,
+    keep_layers: Option<bool>,
 ) -> Result<Option<String>, AppError> {
-    tauri::async_runtime::spawn_blocking(move || render::page_pdf_b64(&app, &input_path, page))
+    tauri::async_runtime::spawn_blocking(move || {
+        render::page_pdf_b64(&app, &input_path, page, keep_layers.unwrap_or(false))
+    })
         .await
         .map_err(|e| AppError::io("Could not read the page.", e))?
 }

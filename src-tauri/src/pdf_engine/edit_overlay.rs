@@ -22,6 +22,7 @@ use crate::pdf_engine::validate_output::{
     validate_staged_pdf_with_alternatives, ContentDigest, OutputSnapshot, PageSnapshot,
 };
 use crate::pdf_engine::{crop, edit_image, qpdf, text_edit};
+use crate::pdf_engine::text_edit::canvas_overlay::order as layer_order;
 use crate::utils::process::{run_qpdf, run_tracked};
 use crate::utils::safe_output;
 use crate::utils::temp;
@@ -33,6 +34,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tauri::Manager;
 use ttf_parser::{Face, GlyphId};
+
+pub(crate) mod vector;
 
 const MAX_OBJECTS: usize = 500;
 const MAX_INK_POINTS: usize = 8_000;
@@ -63,6 +66,30 @@ pub struct PointIn {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum EditObjectIn {
+    /// One per ordered destination page. Slots are parallel to that page's
+    /// painted objects in document order; the client never supplies PDF spans.
+    LayerOrder {
+        #[serde(rename = "pageIndex")]
+        page_index: u32,
+        #[serde(rename = "sourcePageIndex")]
+        source_page_index: u32,
+        #[serde(rename = "sourceFingerprint")]
+        source_fingerprint: String,
+        slots: Vec<u32>,
+    },
+    Vector {
+        #[serde(rename = "pageIndex")]
+        page_index: u32,
+        rect: PdfRectIn,
+        path: vector::VectorPath,
+        fill: Option<String>,
+        stroke: Option<String>,
+        #[serde(rename = "strokeWidth")]
+        stroke_width: Option<f64>,
+        opacity: Option<f64>,
+        #[serde(default, rename = "objectRotate")]
+        object_rotate: f64,
+    },
     Rect {
         #[serde(rename = "pageIndex")]
         page_index: u32,
@@ -178,6 +205,10 @@ pub enum EditObjectIn {
         page_index: u32,
         rect: PdfRectIn,
         path: String,
+        #[serde(default)]
+        sha256: Option<String>,
+        #[serde(default)]
+        effects: Option<text_edit::rewrite::ImageEffects>,
         opacity: Option<f64>,
         #[serde(default, rename = "objectRotate")]
         object_rotate: f64,
@@ -305,8 +336,18 @@ pub enum EditObjectIn {
         #[serde(default, rename = "move")]
         move_by: Option<text_edit::rewrite::MoveIn>,
     },
-    /// A move of an image already painted by the page (issue #129): applied to the source's own
+    /// A transform of an image already painted by the page: applied to the source's own
     /// content stream before assembly, never painted as an overlay.
+    SourcePaint {
+        #[serde(rename = "pageIndex")]
+        page_index: u32,
+        rect: PdfRectIn,
+        #[serde(rename = "sourcePageIndex")]
+        source_page_index: u32,
+        #[serde(rename = "sourceFingerprint")]
+        source_fingerprint: String,
+        artwork: Vec<text_edit::native_paint::NativePaintEdit>,
+    },
     SourceImage {
         #[serde(rename = "pageIndex")]
         page_index: u32,
@@ -318,6 +359,8 @@ pub enum EditObjectIn {
         source_fingerprint: String,
         #[serde(default, rename = "move")]
         move_by: Option<text_edit::rewrite::MoveIn>,
+        size: Option<text_edit::rewrite::ImageSizeIn>,
+        effects: Option<text_edit::rewrite::ImageEffects>,
     },
 }
 
@@ -345,9 +388,11 @@ impl EditObjectIn {
         )
     }
 
-    fn page_index(&self) -> u32 {
+    pub(crate) fn page_index(&self) -> u32 {
         match self {
-            Self::Rect { page_index, .. }
+            Self::LayerOrder { page_index, .. }
+            | Self::Rect { page_index, .. }
+            | Self::Vector { page_index, .. }
             | Self::Ellipse { page_index, .. }
             | Self::Triangle { page_index, .. }
             | Self::Star { page_index, .. }
@@ -367,7 +412,7 @@ impl EditObjectIn {
             | Self::MarkupInk { page_index, .. }
             | Self::Redact { page_index, .. }
             | Self::SourceText { page_index, .. }
-            | Self::SourceImage { page_index, .. } => *page_index,
+            | Self::SourcePaint { page_index, .. } | Self::SourceImage { page_index, .. } => *page_index,
         }
     }
     fn opacity(&self) -> f64 {
@@ -375,11 +420,13 @@ impl EditObjectIn {
             return 1.0;
         }
         let o = match self {
-            Self::Link { .. }
+            Self::LayerOrder { .. }
+            | Self::Link { .. }
             | Self::Redact { .. }
             | Self::SourceText { .. }
-            | Self::SourceImage { .. } => return 1.0,
+            | Self::SourcePaint { .. } | Self::SourceImage { .. } => return 1.0,
             Self::Rect { opacity, .. }
+            | Self::Vector { opacity, .. }
             | Self::Ellipse { opacity, .. }
             | Self::Triangle { opacity, .. }
             | Self::Star { opacity, .. }
@@ -402,11 +449,13 @@ impl EditObjectIn {
 
     fn object_rotate(&self) -> f64 {
         match self {
-            Self::Link { .. }
+            Self::LayerOrder { .. }
+            | Self::Link { .. }
             | Self::Redact { .. }
             | Self::SourceText { .. }
-            | Self::SourceImage { .. } => 0.0,
+            | Self::SourcePaint { .. } | Self::SourceImage { .. } => 0.0,
             Self::Rect { object_rotate, .. }
+            | Self::Vector { object_rotate, .. }
             | Self::Ellipse { object_rotate, .. }
             | Self::Triangle { object_rotate, .. }
             | Self::Star { object_rotate, .. }
@@ -426,18 +475,20 @@ impl EditObjectIn {
         }
     }
 
-    fn triggers_overlay(&self) -> bool {
-        !matches!(
+    pub(crate) fn triggers_overlay(&self) -> bool {
+        !self.is_markup() && !matches!(
             self,
-            Self::Link { .. }
+            Self::LayerOrder { .. }
+                | Self::Link { .. }
                 | Self::Redact { .. }
                 | Self::SourceText { .. }
-                | Self::SourceImage { .. }
+                | Self::SourcePaint { .. } | Self::SourceImage { .. }
         )
     }
 
     fn overlay_aabb(&self, vis: [f64; 4], page_rot: i64) -> (f64, f64, f64, f64) {
         match self {
+            Self::LayerOrder { .. } => (0., 0., 0., 0.),
             Self::Line { x1, y1, x2, y2, .. } => {
                 let (ax, ay) = pdf_point_to_overlay(*x1, *y1, vis, page_rot);
                 let (bx, by) = pdf_point_to_overlay(*x2, *y2, vis, page_rot);
@@ -465,6 +516,7 @@ impl EditObjectIn {
                 )
             }
             Self::Rect { rect, .. }
+            | Self::Vector { rect, .. }
             | Self::Ellipse { rect, .. }
             | Self::Triangle { rect, .. }
             | Self::Star { rect, .. }
@@ -482,7 +534,7 @@ impl EditObjectIn {
             | Self::MarkupInk { rect, .. }
             | Self::Redact { rect, .. }
             | Self::SourceText { rect, .. }
-            | Self::SourceImage { rect, .. } => pdf_rect_to_overlay(rect, vis, page_rot),
+            | Self::SourcePaint { rect, .. } | Self::SourceImage { rect, .. } => pdf_rect_to_overlay(rect, vis, page_rot),
         }
     }
 }
@@ -524,6 +576,26 @@ impl PdfBuilder {
     }
     fn bytes(&mut self, b: &[u8]) {
         self.buf.extend_from_slice(b);
+    }
+    /// Added pictures are decoded once by the validated image loader. Keep their
+    /// pixels and alpha lossless, without carrying EXIF or re-encoding as JPEG.
+    fn image_plane(&mut self, raw: Vec<u8>) {
+        use std::io::Read;
+        const FILTER: &str = " /Filter /FlateDecode";
+        let mut packed = Vec::new();
+        let compressed = raw.len() >= 128 && flate2::read::ZlibEncoder::new(
+            raw.as_slice(), flate2::Compression::fast(),
+        ).take(raw.len() as u64).read_to_end(&mut packed).is_ok()
+            && packed.len() + FILTER.len() < raw.len();
+        let bytes = if compressed {
+            self.s(FILTER);
+            packed
+        } else {
+            raw
+        };
+        self.s(&format!(" /Length {} >>\nstream\n", bytes.len()));
+        self.bytes(&bytes);
+        self.s("\nendstream\nendobj\n");
     }
     fn finish(mut self, root: usize) -> Vec<u8> {
         let xref = self.buf.len();
@@ -756,7 +828,10 @@ fn paint_path(
     let fill_none = fill_is_none(fill);
     let (sr, sg, sb) = parse_hex(stroke, (0.067, 0.094, 0.153));
     let sw = stroke_width.unwrap_or(1.5).clamp(0.2, 24.0);
-    if fill_none {
+    if !fill_none && matches!(stroke, Some("none")) {
+        let (r, g, b) = parse_hex(fill, (0.067, 0.094, 0.153));
+        content.push_str(&format!("{r:.3} {g:.3} {b:.3} rg\n{path}f\n"));
+    } else if fill_none {
         content.push_str(&format!("{sr:.3} {sg:.3} {sb:.3} RG\n{sw:.2} w\n{path}S\n"));
     } else {
         let (fr, fg, fb) = parse_hex(fill, (0.067, 0.094, 0.153));
@@ -1048,7 +1123,7 @@ fn line_hex_and_width(font: &FontInfo, text: &str) -> (String, f64) {
     (hex, w)
 }
 
-fn find_font_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, AppError> {
+pub(crate) fn find_font_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, AppError> {
     if let Ok(res) = app.path().resource_dir() {
         for p in [
             res.join("fonts").join("NotoSans-Regular.ttf"),
@@ -1076,6 +1151,37 @@ fn find_font_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, AppError
     .with_suggestion("Reinstall OffPDF."))
 }
 
+/// Measure with the same glyph advances as wrap_text, not browser fallback fonts.
+/// Return em widths so the caller can preserve the original baseline and size.
+pub(crate) fn copied_text_widths(data: Vec<u8>, lines: &[String]) -> Result<Vec<f64>, AppError> {
+    if lines.len() > 512 || lines.iter().map(String::len).sum::<usize>() > 256 * 1024 {
+        return Err(AppError::engine_failed("Select fewer text lines to copy."));
+    }
+    let font = FontInfo::parse(data)?;
+    let face = font.face();
+    lines.iter().map(|line| {
+        if line.chars().count() > MAX_TEXT_CHARS || line.is_empty() {
+            return Err(AppError::engine_failed("This line cannot be copied as editable text."));
+        }
+        let mut width = 0.0;
+        for ch in line.chars() {
+            let glyph = face.glyph_index(ch).filter(|g| g.0 != 0 && !ch.is_control())
+                .ok_or_else(|| AppError::engine_failed("The editor font cannot reproduce every character in this selection."))?;
+            width += f64::from(face.glyph_hor_advance(glyph).unwrap_or(0)) / font.units_per_em;
+        }
+        Ok(width)
+    }).collect()
+}
+
+#[tauri::command]
+pub async fn measure_copied_text(app: tauri::AppHandle, lines: Vec<String>) -> Result<Vec<f64>, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(find_font_path(&app)?)
+            .map_err(|_| AppError::engine_failed("Unable to load the editor font."))?;
+        copied_text_widths(bytes, &lines)
+    }).await.map_err(|e| AppError::engine_failed(format!("Text measurement: {e}")))?
+}
+
 fn validate_doc(doc: &EditDocumentIn) -> Result<(), AppError> {
     if doc.version != 1 {
         return Err(AppError::new(
@@ -1091,7 +1197,7 @@ fn validate_doc(doc: &EditDocumentIn) -> Result<(), AppError> {
             links += 1;
         } else if !matches!(
             o,
-            EditObjectIn::SourceText { .. } | EditObjectIn::SourceImage { .. }
+            EditObjectIn::LayerOrder { .. } | EditObjectIn::SourceText { .. } | EditObjectIn::SourcePaint { .. } | EditObjectIn::SourceImage { .. }
         ) {
             paint += 1;
         }
@@ -1103,6 +1209,7 @@ fn validate_doc(doc: &EditDocumentIn) -> Result<(), AppError> {
     text_edit::export::validate_specs(
         &text_edit::export::specs_of(doc),
         &text_edit::export::image_specs_of(doc),
+        &text_edit::export::paint_specs_of(doc),
         &redact_pages,
     )?;
     if paint > MAX_OBJECTS {
@@ -1119,8 +1226,15 @@ fn validate_doc(doc: &EditDocumentIn) -> Result<(), AppError> {
             format!("This edit has more than {MAX_LINKS} links."),
         ));
     }
+    let mut vector_budget = vector::MAX_DOCUMENT_COMMANDS;
     for o in &doc.objects {
         match o {
+            EditObjectIn::Vector { path, .. } => {
+                vector::validate(o)?;
+                vector_budget = vector_budget
+                    .checked_sub(path.commands.len())
+                    .ok_or_else(vector::invalid)?;
+            }
             EditObjectIn::Text { content, .. } if content.chars().count() > MAX_TEXT_CHARS => {
                 return Err(AppError::new(
                     "TEXT_TOO_LONG",
@@ -1376,10 +1490,10 @@ pub(crate) fn expand_page_spec(spec: &str, n: u32) -> Result<Vec<u32>, AppError>
     Ok(out)
 }
 
-/// `with_alts`: an overlay will wrap the pages, so qpdf's join digest may be expected (#34).
+/// Only pages actually wrapped by qpdf may use the neutral join alternative (#34).
 fn collect_source_pages(
     groups: &[PageGroup],
-    with_alts: bool,
+    wraps: impl Fn(usize) -> bool,
 ) -> Result<(Vec<OverlayPageGeom>, Vec<u32>), AppError> {
     let mut docs: HashMap<String, Document> = HashMap::new();
     let mut geoms = Vec::new();
@@ -1405,7 +1519,7 @@ fn collect_source_pages(
             let content = doc.get_page_content(id).map_err(|e| {
                 AppError::engine_failed(format!("Could not read page content: {e}"))
             })?;
-            let alt_content_digest = (with_alts && doc.get_page_contents(id).len() > 1)
+            let alt_content_digest = (wraps(geoms.len()) && doc.get_page_contents(id).len() > 1)
                 .then(|| text_edit::export::qpdf_joined_digest(doc, id))
                 .flatten()
                 .filter(|d| *d != content_digest(&content));
@@ -1439,38 +1553,16 @@ fn extra_group_paths(groups: &[PageGroup]) -> Vec<&str> {
     extra
 }
 
-/// Copy or assemble the primary infile onto `dest` (never `--empty`).
-fn assemble_primary_to_tmp<F>(
-    groups: &[PageGroup],
-    page_counts: &[u32],
-    dest: &str,
-    run: &mut F,
-) -> Result<(), AppError>
-where
-    F: FnMut(&[String]) -> Result<(), AppError>,
-{
-    if groups.is_empty() {
-        return Err(AppError::new("NO_PAGES", "No pages", "Add a PDF first."));
-    }
-    let identity = groups.len() == 1 && super::spec_is_full_range(&groups[0].pages, page_counts[0]);
-    if identity {
-        std::fs::copy(&groups[0].path, dest)
-            .map_err(|e| AppError::io("Could not stage the PDF.", e))?;
-        return Ok(());
-    }
-    let mut args = vec![
-        groups[0].path.clone(),
-        "--pages".into(),
-        ".".into(),
-        groups[0].pages.clone(),
-    ];
-    for g in &groups[1..] {
-        args.push(g.path.clone());
-        args.push(g.pages.clone());
-    }
-    args.push("--".into());
-    args.push(dest.to_string());
-    run(&args)
+// Unlike links or native edits, only these objects need a new page program.
+// This is the one index mapping used by the writer, qpdf and the verifier.
+fn painted_pages(document: &EditDocumentIn) -> Vec<usize> {
+    let mut pages: Vec<_> = document.objects.iter()
+        .filter(|object| object.triggers_overlay())
+        .map(|object| object.page_index() as usize)
+        .collect();
+    pages.sort_unstable();
+    pages.dedup();
+    pages
 }
 
 /// qpdf argv for Edit PDF. Never uses `--empty`: the first source is the
@@ -1480,6 +1572,16 @@ pub(crate) fn build_edit_overlay_args(
     page_counts: &[u32],
     overlay: &str,
     dest: &str,
+) -> Result<Vec<String>, AppError> {
+    overlay_args_for_pages(groups, page_counts, overlay, dest, None)
+}
+
+fn overlay_args_for_pages(
+    groups: &[PageGroup],
+    page_counts: &[u32],
+    overlay: &str,
+    dest: &str,
+    destinations: Option<&[usize]>,
 ) -> Result<Vec<String>, AppError> {
     if groups.is_empty() {
         return Err(AppError::new("NO_PAGES", "No pages", "Add a PDF first."));
@@ -1508,6 +1610,12 @@ pub(crate) fn build_edit_overlay_args(
     }
     args.push("--overlay".into());
     args.push(overlay.to_string());
+    if let Some(pages) = destinations {
+        // qpdf indexes the assembled destination, not the original source.
+        // The overlay consists of only these pages, in this exact order.
+        let numbers = pages.iter().map(|i| (i + 1).to_string()).collect::<Vec<_>>();
+        args.push(format!("--to={}", numbers.join(",")));
+    }
     args.push("--".into());
     args.push(dest.to_string());
     Ok(args)
@@ -1682,6 +1790,7 @@ where
 }
 
 /// Build the overlay and run qpdf via `run`. Used by tests (system/`"qpdf"`).
+#[cfg(test)]
 pub(crate) fn export_edit_pdf_with_runner<F>(
     groups: &[PageGroup],
     output: &str,
@@ -1805,14 +1914,40 @@ where
         let content_groups = text.as_ref().map_or(groups, |(_, p)| &p.content_groups[..]);
         let extra: Vec<&str> = extra_group_paths(groups);
         extra_files_have_fields(&extra)?;
-        let has_paint = document.objects.iter().any(|o| o.triggers_overlay());
-        let (geoms, counts) = collect_source_pages(content_groups, has_paint)?;
-        if geoms.is_empty() {
-            return Err(AppError::new("NO_PAGES", "No pages", "Add a PDF first."));
-        }
+        let paint = painted_pages(document);
+        let has_paint = !paint.is_empty();
         let links = session_links_from_doc(document);
         let redacts = redact_regions_from_doc(document);
         let has_redact = !redacts.is_empty();
+        // Keep redaction, form flattening and legacy image saves on their
+        // dedicated pipelines. A new caption, shape or stroke must not make
+        // previously editable text and pictures disappear behind a Form.
+        let sparse = has_paint && !has_redact && !flatten_annotations && !flatten_form
+            && form_values.is_empty()
+            && !document.objects.iter().any(|o| matches!(o, EditObjectIn::Image { sha256: None, .. }));
+        let (geoms, counts) = collect_source_pages(content_groups, |i| {
+            has_paint && (!sparse || paint.binary_search(&i).is_ok())
+        })?;
+        if geoms.is_empty() {
+            return Err(AppError::new("NO_PAGES", "No pages", "Add a PDF first."));
+        }
+        if paint.last().is_some_and(|&i| i >= geoms.len()) {
+            return Err(AppError::new("INVALID_PAGES", "Page out of range",
+                "An added object belongs to a page that is no longer in the document."));
+        }
+        let orders = if document.objects.iter().any(|o| matches!(o, EditObjectIn::LayerOrder { .. })) {
+            let engines = text_edit::engines::Engines::for_export(qpdf_check, app)?;
+            layer_order::prepare(document, groups, content_groups, &counts, &engines, &opts)?
+        } else {
+            layer_order::Plan::default()
+        };
+        if redacts.iter().any(|r| orders.includes(r.page_index))
+            || document.objects.iter().any(|o| matches!(o,
+                EditObjectIn::Image { page_index, sha256: None, .. } if orders.includes(*page_index)))
+        {
+            return Err(layer_order::unsupported());
+        }
+        let editable_pages = sparse.then_some(paint);
         let mut redact_probes: Vec<Vec<u8>> = Vec::new();
         let mut flatten_form_done = false;
         let mut flatten_annots_done = false;
@@ -1855,9 +1990,15 @@ where
             let font_bytes = std::fs::read(font_path)
                 .map_err(|e| AppError::io("Could not read the editor font.", e))?;
             let font = FontInfo::parse(font_bytes)?;
-            write_overlay_pdf(&overlay_str, &geoms, document, &font, cancel)?;
+            if let Some(pages) = &editable_pages {
+                write_overlay_pages(&overlay_str, &geoms, document, &font, cancel, pages)?;
+            } else {
+                write_overlay_pdf(&overlay_str, &geoms, document, &font, cancel)?;
+            }
             let (mapped, restore_boxes) = remap_groups_to_visible_box(content_groups, work)?;
-            let args = build_edit_overlay_args(&mapped, &counts, &overlay_str, &tmp_str)?;
+            let args = overlay_args_for_pages(
+                &mapped, &counts, &overlay_str, &tmp_str, editable_pages.as_deref(),
+            )?;
             run(&args)?;
             if restore_boxes {
                 restore_dest_page_boxes(&tmp, &geoms)?;
@@ -1870,7 +2011,7 @@ where
         } else {
             assemble_to_tmp(content_groups, &counts, &tmp, &tmp_str, &mut run)?;
         }
-        let expected_annots = expected_dest_has_annots(&tmp, &links)?;
+        let mut expected_annots = expected_dest_has_annots(&tmp, &links)?;
         if !incomplete_source_paths.is_empty() && !links.is_empty() {
             reject_links_on_unlistable_sources(groups, &counts, &links)?;
         }
@@ -1899,7 +2040,7 @@ where
                         .all(|o| {
                             matches!(
                                 o,
-                                EditObjectIn::SourceText { .. } | EditObjectIn::SourceImage { .. }
+                                EditObjectIn::SourceText { .. } | EditObjectIn::SourcePaint { .. } | EditObjectIn::SourceImage { .. }
                             )
                         })
                     && form_values.is_empty()
@@ -1914,6 +2055,11 @@ where
         }
         if !flatten_form_done && (!form_values.is_empty() || flatten_form) {
             apply_form_values(&tmp_str, form_values, flatten_form)?;
+            if flatten_form && !orders.is_empty() {
+                // The last widget can deliberately become page ink. Capture
+                // surviving annotations before qpdf and the ordering passes.
+                expected_annots = expected_dest_has_annots(&tmp, &links)?;
+            }
             let cleaned = work.join("dest-forms.pdf");
             qpdf_rewrite(&tmp, &cleaned)?;
             safe_output::replace_file(&cleaned, &tmp)?;
@@ -1963,6 +2109,57 @@ where
             false => validate_staged_pdf(&tmp, &snapshot, cancel, check)?,
         };
         warnings.extend(vr.warnings);
+        // The redaction/form path emits a full overlay rather than a sparse
+        // one; only its explicitly ordered pages need to be localised.
+        let restore = editable_pages.or_else(|| (!orders.is_empty()).then(|| orders.pages().collect()));
+        if let Some(pages) = restore {
+            let targets: Vec<_> = pages.into_iter().map(|i| (i, geoms[i].visible)).collect();
+            let native = text_edit::engines::Engines::for_export(qpdf_check, app).ok()
+                .and_then(|e| text_edit::canvas_overlay::preserve(&tmp, &overlay, &targets, work, &e, &opts));
+            let mut restored = Vec::new();
+            if let Some(saved) = native {
+                if let Ok(checked) = validate_staged_pdf_with_alternatives(&saved.path, &snapshot, &alts, cancel, check) {
+                    std::fs::copy(&saved.path, &tmp)
+                        .map_err(|e| AppError::io("Could not stage the editable PDF.", e))?;
+                    restored = saved.pages;
+                    for w in checked.warnings {
+                        if !warnings.contains(&w) {warnings.push(w);}
+                    }
+                }
+            }
+            if text_edit::gate::is_cancelled(&opts) {
+                return Err(AppError::cancelled());
+            }
+            if !orders.is_empty() {
+                let engines = text_edit::engines::Engines::for_export(qpdf_check, app)?;
+                let mut alternatives = alts.clone();
+                for page in orders.pages() {
+                    alternatives[page] = None;
+                }
+                let ordered = layer_order::apply(
+                    orders, &tmp, &restored, &mut snapshot, work, &engines, &opts,
+                )?;
+                if has_redact {
+                    let probes: Vec<&[u8]> = redact_probes.iter().map(Vec::as_slice).collect();
+                    for warning in verify_redaction(&ordered, &probes, &redacts)? {
+                        if !warnings.contains(&warning) { warnings.push(warning); }
+                    }
+                }
+                let checked = validate_staged_pdf_with_alternatives(
+                    &ordered, &snapshot, &alternatives, cancel, check,
+                )?;
+                for warning in checked.warnings {
+                    if !warnings.contains(&warning) { warnings.push(warning); }
+                }
+                std::fs::copy(&ordered, &tmp)
+                    .map_err(|e| AppError::io("Could not stage the layered PDF.", e))?;
+            }
+            let limited: Vec<_> = targets.iter().map(|(i, _)| *i as u32 + 1)
+                .filter(|page| restored.binary_search(page).is_err()).collect();
+            if !limited.is_empty() {
+                warnings.push(limited_pages_notice(&limited));
+            }
+        }
         gate_passed = true;
         safe_output::replace_file(&tmp, dest)?;
         Ok((vec![output.to_string()], warnings))
@@ -1973,6 +2170,34 @@ where
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+// Keep the notice actionable even when a long book has hundreds of edits.
+// Page numbers are 1-based and refer to the final, possibly reordered PDF.
+fn limited_pages_notice(mut pages: &[u32]) -> String {
+    let label = if pages.len() == 1 { "page" } else { "pages" };
+    let mut ranges = Vec::new();
+    while let Some((&first, rest)) = pages.split_first() {
+        if ranges.len() == 6 {
+            ranges.push(format!("and {} more", pages.len()));
+            break;
+        }
+        pages = rest;
+        let mut last = first;
+        while let Some((&next, rest)) = pages.split_first() {
+            if last.checked_add(1) != Some(next) {
+                break;
+            }
+            last = next;
+            pages = rest;
+        }
+        ranges.push(if first == last {
+            first.to_string()
+        } else {
+            format!("{first}–{last}")
+        });
+    }
+    format!("Editing may be limited on {label} {} after reopening. Keep the original PDF.", ranges.join(", "))
 }
 
 fn output_snapshot_from_source(
@@ -2101,21 +2326,28 @@ fn collect_unique_rasters(
     let mut unique_bytes = 0u64;
     let mut unique_pixels = 0u64;
     for (i, o) in objects.iter().enumerate() {
-        if let EditObjectIn::Image { path, .. } = o {
+        if let EditObjectIn::Image { path, sha256, .. } = o {
             check()?;
             let key = edit_image::dedupe_key(path);
-            if let Some(&idx) = seen.get(&key) {
-                image_for_obj[i] = Some(idx);
-                continue;
+            let idx = if let Some(&idx) = seen.get(&key) {
+                idx
+            } else {
+                let rast = edit_image::load_image_rgb(path)?;
+                unique_bytes += rast.source_len;
+                unique_pixels += rast.w as u64 * rast.h as u64;
+                edit_image::check_doc_budget(unique_bytes, unique_pixels)?;
+                let idx = rasters.len();
+                seen.insert(key, idx);
+                rasters.push(rast);
+                check()?;
+                idx
+            };
+            // Even duplicates can have been chosen at different times.
+            if sha256.as_ref().is_some_and(|expected| expected != &rasters[idx].sha256) {
+                return Err(AppError::new("IMAGE_CHANGED", "Image changed",
+                    "A photo has changed since it was inserted. Choose it again before saving."));
             }
-            let rast = edit_image::load_image_rgb(path)?;
-            unique_bytes += rast.source_len;
-            unique_pixels += rast.w as u64 * rast.h as u64;
-            edit_image::check_doc_budget(unique_bytes, unique_pixels)?;
-            seen.insert(key, rasters.len());
-            image_for_obj[i] = Some(rasters.len());
-            rasters.push(rast);
-            check()?;
+            image_for_obj[i] = Some(idx);
         }
     }
     Ok((rasters, image_for_obj))
@@ -2128,7 +2360,19 @@ fn write_overlay_pdf(
     font: &FontInfo,
     cancel: Option<&AtomicBool>,
 ) -> Result<(), AppError> {
-    let n = geoms.len();
+    let pages: Vec<_> = (0..geoms.len()).collect();
+    write_overlay_pages(overlay_path, geoms, document, font, cancel, &pages)
+}
+
+fn write_overlay_pages(
+    overlay_path: &str,
+    geoms: &[OverlayPageGeom],
+    document: &EditDocumentIn,
+    font: &FontInfo,
+    cancel: Option<&AtomicBool>,
+    pages: &[usize],
+) -> Result<(), AppError> {
+    let n = pages.len();
     if n == 0 {
         return Err(AppError::new("NO_PAGES", "No pages", "Add a PDF first."));
     }
@@ -2146,7 +2390,7 @@ fn write_overlay_pdf(
     used.sort_by_key(|(g, _)| *g);
     used.dedup_by_key(|(g, _)| *g);
 
-    let (rasters, image_for_obj) =
+    let (mut rasters, image_for_obj) =
         collect_unique_rasters(&document.objects, || edit_image::check_cancelled(cancel))?;
 
     let mut opacities: Vec<i32> = document
@@ -2241,19 +2485,17 @@ fn write_overlay_pdf(
     }
 
     let mut img_ids: Vec<(usize, Option<usize>)> = Vec::new();
-    for rast in &rasters {
-        let smask_id = if rast.alpha.is_some() {
+    for rast in &mut rasters {
+        edit_image::check_cancelled(cancel)?;
+        let smask_id = if let Some(alpha) = rast.alpha.take() {
             let sid = b.begin();
-            let a = rast.alpha.as_ref().unwrap();
             b.s(&format!(
                 "{sid} 0 obj\n<< /Type /XObject /Subtype /Image /Width {} /Height {} \
-                 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n",
+                 /ColorSpace /DeviceGray /BitsPerComponent 8",
                 rast.w,
-                rast.h,
-                a.len()
+                rast.h
             ));
-            b.bytes(a);
-            b.s("\nendstream\nendobj\n");
+            b.image_plane(alpha);
             Some(sid)
         } else {
             None
@@ -2264,13 +2506,12 @@ fn write_overlay_pdf(
             .unwrap_or_default();
         b.s(&format!(
             "{iid} 0 obj\n<< /Type /XObject /Subtype /Image /Width {} /Height {} \
-             /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {}{smask} >>\nstream\n",
+             /ColorSpace /DeviceRGB /BitsPerComponent 8{smask}",
             rast.w,
-            rast.h,
-            rast.rgb.len()
+            rast.h
         ));
-        b.bytes(&rast.rgb);
-        b.s("\nendstream\nendobj\n");
+        // Later placements need only width and height, not another copy of the pixels.
+        b.image_plane(std::mem::take(&mut rast.rgb));
         img_ids.push((iid, smask_id));
     }
 
@@ -2278,7 +2519,10 @@ fn write_overlay_pdf(
     let pages_id = next_id + n + n; // contents + page dicts, then Pages
 
     let mut content_ids = Vec::with_capacity(n);
-    for (pi, geom) in geoms.iter().enumerate() {
+    let mixed = document.objects.iter().any(|o| matches!(o, EditObjectIn::LayerOrder { .. }));
+    for &pi in pages {
+        edit_image::check_cancelled(cancel)?;
+        let geom = &geoms[pi];
         // Dest user space (origin 0): rotate=0 keeps (120,120) as 120,120 instead
         // of subtracting Trim origin. Rotation uses the visible (Crop∩Media)
         // unrotated size, not Trim — Trim⊂Crop + /Rotate 90/270 would otherwise
@@ -2295,7 +2539,7 @@ fn write_overlay_pdf(
             if obj.page_index() as usize != pi {
                 continue;
             }
-            if !obj.triggers_overlay() || obj.is_markup() {
+            if !obj.triggers_overlay() {
                 continue;
             }
             let op100 = (obj.opacity() * 100.0).round() as i32;
@@ -2306,6 +2550,9 @@ fn write_overlay_pdf(
                 obj.overlay_aabb(vis, rotate),
             );
             match obj {
+                EditObjectIn::Vector { .. } => {
+                    vector::draw(&mut content, obj, obj.overlay_aabb(vis, rotate))?;
+                }
                 EditObjectIn::Rect {
                     rect,
                     fill,
@@ -2469,13 +2716,21 @@ fn write_overlay_pdf(
                     content.push_str("ET\n");
                 }
                 EditObjectIn::Image {
-                    rect, keep_aspect, ..
+                    rect, keep_aspect, sha256, effects, ..
                 } => {
                     if let Some(ii) = image_for_obj[oi] {
                         let (x, y, w, h) = pdf_rect_to_overlay(rect, vis, rotate);
                         let rast = &rasters[ii];
                         let meet = keep_aspect.unwrap_or(true);
-                        if meet {
+                        if effects.is_some() || sha256.is_some() {
+                            // New pictures use the exact frame visible on the canvas. Aspect lock
+                            // constrains resizing, it must not change pixels when turned back on.
+                            let effects = effects.as_ref().cloned().unwrap_or_default();
+                            let ops = text_edit::rewrite::placed_image_operators([x,y,w,h], &effects, ii)
+                                .ok_or_else(|| AppError::new("IMAGE_PLACEMENT", "Invalid picture",
+                                    "Check the picture size, orientation and crop."))?;
+                            content.push_str(&ops);
+                        } else if meet {
                             let (dx, dy, dw, dh) =
                                 image_meet_blit(x, y, w, h, rast.w as f64, rast.h as f64);
                             content.push_str(&format!(
@@ -2534,8 +2789,9 @@ fn write_overlay_pdf(
                 | EditObjectIn::Strikeout { .. }
                 | EditObjectIn::MarkupInk { .. }
                 | EditObjectIn::Redact { .. }
+                | EditObjectIn::LayerOrder { .. }
                 | EditObjectIn::SourceText { .. }
-                | EditObjectIn::SourceImage { .. } => {}
+                | EditObjectIn::SourcePaint { .. } | EditObjectIn::SourceImage { .. } => {}
             }
             if rotated {
                 content.push_str("Q\n");
@@ -2543,6 +2799,12 @@ fn write_overlay_pdf(
             content.push_str("Q\n");
         }
 
+        // On the full-page form/redaction route, qpdf can mark a zero-byte
+        // Form FlateDecode, then remove that filter on its next rewrite.
+        // Keep blank slots inert and stable under the whole-graph check.
+        if mixed && content.is_empty() {
+            content.push_str("q\nQ\n");
+        }
         let cid = b.begin();
         b.s(&format!(
             "{cid} 0 obj\n<< /Length {} >>\nstream\n{content}endstream\nendobj\n",
@@ -2552,7 +2814,8 @@ fn write_overlay_pdf(
     }
 
     let mut out_page_ids = Vec::with_capacity(n);
-    for (pi, geom) in geoms.iter().enumerate() {
+    for (slot, &pi) in pages.iter().enumerate() {
+        let geom = &geoms[pi];
         let rot = ((geom.rotate % 360) + 360) % 360;
         // Content uses absolute source coordinates transformed through a
         // zero-origin rotation window. Keep the correspondingly transformed
@@ -2560,17 +2823,23 @@ fn write_overlay_pdf(
         let page_box = overlay_page_box(geom.visible, rot);
         let (media, crop, trim) = (page_box, page_box, page_box);
         let mut xo = String::new();
+        let mut page_images = HashSet::new();
+        let mut page_states = std::collections::BTreeSet::new();
         for (oi, obj) in document.objects.iter().enumerate() {
-            if obj.page_index() as usize != pi {
+            if obj.page_index() as usize != pi || !obj.triggers_overlay() {
                 continue;
             }
+            page_states.insert((obj.opacity() * 100.0).round() as i32);
             if let (EditObjectIn::Image { .. }, Some(ii)) = (obj, image_for_obj[oi]) {
-                xo.push_str(&format!("/Im{ii} {} 0 R ", img_ids[ii].0));
+                // Draw every occurrence, but define a resource name only once.
+                if page_images.insert(ii) {
+                    xo.push_str(&format!("/Im{ii} {} 0 R ", img_ids[ii].0));
+                }
             }
         }
         let mut gs_res = String::new();
-        for op100 in gs_ids.keys() {
-            gs_res.push_str(&format!("/GS{op100} {} 0 R ", gs_ids[op100]));
+        for op100 in page_states {
+            gs_res.push_str(&format!("/GS{op100} {} 0 R ", gs_ids[&op100]));
         }
         let uu = if (geom.user_unit - 1.0).abs() > 1e-6 {
             format!(" /UserUnit {:.4}", geom.user_unit)
@@ -2586,7 +2855,7 @@ fn write_overlay_pdf(
             fmt_pdf_box(media),
             fmt_pdf_box(crop),
             fmt_pdf_box(trim),
-            content_ids[pi]
+            content_ids[slot]
         ));
         out_page_ids.push(pg);
     }
@@ -2678,6 +2947,76 @@ mod tests {
     fn hex_color_parses() {
         let (r, g, b) = parse_hex(Some("#ff0000"), (0.0, 0.0, 0.0));
         assert!((r - 1.0).abs() < 1e-6 && g < 1e-6 && b < 1e-6);
+    }
+
+    #[test]
+    fn copied_text_matches_export_metrics_and_rejects_missing_glyphs() {
+        let font = test_font();
+        let line = "Orbit – GİZLİ".to_owned();
+        let width = copied_text_widths(font.data.clone(), std::slice::from_ref(&line)).unwrap()[0];
+        let size = 39.0;
+        assert_eq!(wrap_text(&font, &line, size, size * width + 1.0), vec![line]);
+        for invalid in ["ok\nno", "missing \u{10ffff}", ""] {
+            assert!(copied_text_widths(font.data.clone(), &[invalid.into()]).is_err());
+        }
+    }
+
+    #[test]
+    fn filled_copy_does_not_introduce_an_outline() {
+        let mut ops = String::new();
+        paint_path(&mut ops, Some("#ff3300"), Some("none"), None, "0 0 10 20 re ");
+        assert_eq!(ops, "1.000 0.200 0.000 rg\n0 0 10 20 re f\n");
+    }
+
+    #[test]
+    fn copied_vector_is_native_pdf_on_the_rotated_page_not_a_raster() {
+        let doc: EditDocumentIn = serde_json::from_value(serde_json::json!({
+            "version":1, "objects":[{
+                "kind":"vector","pageIndex":0,"rect":{"x":10,"y":20,"w":80,"h":40},
+                "stroke":"#0000ff","fill":"#ff0000","strokeWidth":2.5,"opacity":0.65,"objectRotate":30,
+                "path":{"commands":[[0,0,0],[1,1,1],[2,0.25,0.5,0.5,0,1,0.25],[3]],
+                    "evenOdd":true,"lineCap":1,"lineJoin":2,"miterLimit":5,"dash":[4,2],"dashOffset":1}
+            }]
+        })).unwrap();
+        validate_doc(&doc).unwrap();
+        let root = tmp_root("offpdf-copied-vector");
+        let overlay = root.join("vector.pdf");
+        let geom = OverlayPageGeom { rotate: 90, ..letter_geom() };
+        write_overlay_pdf(overlay.to_str().unwrap(), &[geom], &doc, &test_font(), None).unwrap();
+        let pdf = Document::load(&overlay).unwrap();
+        assert!(!pdf.objects.values().filter_map(|o| o.as_stream().ok()).any(|s|
+            s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice())));
+        let ops = String::from_utf8(pdf.get_page_content(pdf.get_pages()[&1]).unwrap()).unwrap();
+        for expected in ["/GS65 gs", "1 0 0 1 40.00 562.00 cm", "1 0 0 rg", "0 0 1 RG",
+            "2.5 w 1 J 2 j 5 M", "[4 2] 1 d", "20 602 m", "60 522 l", "30 562 40 602 60 582 c", "h\nB*\n"] {
+            assert!(ops.contains(expected), "{expected:?} not in {ops}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copied_vector_rejects_invalid_data_instead_of_emitting_partial_content() {
+        use serde_json::json;
+        let sample = json!({"kind":"vector","pageIndex":0,"rect":{"x":0,"y":0,"w":30,"h":45},
+            "stroke":"#123456","path":{"commands":[[0,0,0],[1,1,1]]}});
+        let accepted = |value| serde_json::from_value::<EditObjectIn>(value)
+            .is_ok_and(|o| validate_doc(&EditDocumentIn { version: 1, objects: vec![o] }).is_ok());
+        assert!(accepted(sample.clone()));
+        for path in [json!({"commands":[]}), json!({"commands":[[1,0,0],[1,1,1]]}),
+            json!({"commands":[[0,0,0],[2,1,1]]}), json!({"commands":[[0,0,0],[1,1,-0.1]]}),
+            json!({"commands":[[0,0,0],[4,1,1]]}), json!({"commands":[[0,0,0],[1,1,1]],"dash":[0,0]}),
+            json!({"commands":[[0,0,0],[1,1,1]],"raw":"Q /Other Do"}),
+            json!({"commands":[[0,0,0],[1,1,1]],"lineJoin":3}),
+            json!({"commands":vec![vec![0,0,0];2049]})] {
+            let mut obj = sample.clone();
+            obj["path"] = path;
+            assert!(!accepted(obj));
+        }
+        for stroke in ["none", "#aa00é", "#000000\nQ", "red"] {
+            let mut obj = sample.clone();
+            obj["stroke"] = json!(stroke);
+            assert!(!accepted(obj));
+        }
     }
 
     #[test]
@@ -2843,6 +3182,13 @@ mod tests {
         );
     }
 
+    #[test]
+    fn limited_pages_notice_names_the_final_pages_and_bounds_long_lists() {
+        assert!(limited_pages_notice(&[2]).contains("on page 2 after"));
+        assert!(limited_pages_notice(&[1, 2, 3, 5, 7, 8]).contains("on pages 1–3, 5, 7–8 after"));
+        assert!(limited_pages_notice(&[1, 3, 5, 7, 9, 11, 13, 15, 16]).contains("11, and 3 more"));
+    }
+
     fn g(path: &str, pages: &str) -> PageGroup {
         PageGroup {
             path: path.to_string(),
@@ -2985,10 +3331,46 @@ mod tests {
                 h: 80.0,
             },
             path: path.to_string(),
+            sha256: None,
+            effects: None,
             opacity: None,
             object_rotate: 0.0,
             keep_aspect: Some(true),
         }
+    }
+
+    #[test]
+    fn overlay_keeps_jpeg_pixels_and_png_transparency_lossless() {
+        use std::io::Read;
+        let root = tmp_root("offpdf-picture-planes");
+        let jpg = root.join("a.jpg");
+        let png = root.join("b.png");
+        image::RgbImage::from_fn(64, 32, |x, _| image::Rgb([x as u8, 152, 213]))
+            .save(&jpg).unwrap();
+        image::RgbaImage::from_fn(32, 32, |x, _| image::Rgba([5, 20, 90, (x * 8) as u8]))
+            .save(&png).unwrap();
+        let expected = image::open(&jpg).unwrap().into_rgb8().into_raw();
+        let overlay = root.join("overlay.pdf");
+        let doc = EditDocumentIn {
+            version: 1,
+            objects: vec![img_obj(jpg.to_str().unwrap(), 72.), img_obj(png.to_str().unwrap(), 220.)],
+        };
+        write_overlay_pdf(overlay.to_str().unwrap(), &[letter_geom()], &doc, &test_font(), None).unwrap();
+        let output = Document::load(&overlay).unwrap();
+        let planes = output.objects.values().filter_map(|v| v.as_stream().ok())
+            .filter(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice()))
+            .map(|s| {
+                assert_eq!(s.dict.get(b"Filter").unwrap().as_name().unwrap(), b"FlateDecode");
+                let mut bytes = Vec::new();
+                flate2::read::ZlibDecoder::new(s.content.as_slice()).read_to_end(&mut bytes).unwrap();
+                assert!(s.content.len() < bytes.len());
+                bytes
+            }).collect::<Vec<_>>();
+        assert_eq!(planes.len(), 3);
+        assert!(planes.contains(&expected));
+        assert!(planes.contains(&[5, 20, 90].repeat(1024)));
+        assert!(planes.contains(&(0..32).map(|x| x * 8).collect::<Vec<u8>>().repeat(32)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn write_tiny_png(path: &Path, rgb: [u8; 3]) {
@@ -3077,6 +3459,7 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes);
         assert_eq!(text.matches("/Subtype /Image").count(), 1);
         assert_eq!(text.matches("/Im0 Do").count(), 2);
+        assert_eq!(text.matches("/Im0 ").count(), 3, "one definition and two draws");
         assert!(!text.contains("/Im1 Do"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3420,8 +3803,8 @@ mod tests {
         let src = root.join("split.pdf");
         std::fs::write(&src, d.build()).unwrap();
         let groups = [g(src.to_str().unwrap(), "1")];
-        let (overlay, _) = collect_source_pages(&groups, true).unwrap();
-        let (plain, _) = collect_source_pages(&groups, false).unwrap();
+        let (overlay, _) = collect_source_pages(&groups, |_| true).unwrap();
+        let (plain, _) = collect_source_pages(&groups, |_| false).unwrap();
         assert!(overlay[0].alt_content_digest.is_some(), "overlay");
         assert!(plain[0].alt_content_digest.is_none(), "no overlay");
         let _ = std::fs::remove_dir_all(&root);

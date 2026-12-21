@@ -617,8 +617,44 @@ button {
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
-.home-intake {
-  min-width: 0;
+.home-launch {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(345px, 1fr);
+  gap: 14px;
+}
+.home-intake { min-width: 0; }
+.home-intake > .col:only-child, .home-intake .dropzone:not(.dropzone--compact) { height: 100%; }
+.home-intake .dropzone:not(.dropzone--compact) {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  padding: 20px;
+}
+.canvas-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  overflow: hidden;
+  min-height: 158px;
+  padding: 18px 0 18px 22px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
+  border-radius: var(--radius-lg);
+  text-decoration: none;
+}
+.canvas-entry > div { width: 60%; }
+.canvas-entry h2 { font-size: 20px; letter-spacing: -.025em; line-height: 1.2; }
+.canvas-entry p { max-width: 33ch; font-size: 13px; color: var(--text-muted); margin: 5px 0 12px; }
+.canvas-entry__sheet { position: absolute; width: 40%; max-height: 160px; bottom: -2px; right: 0; }
+.canvas-entry:hover { color: var(--text); text-decoration: none; border-color: var(--primary); }
+.canvas-entry:hover .btn { background: var(--primary-hover); }
+.canvas-entry:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+@media (max-width: 770px) {
+  .home-launch { grid-template-columns: 1fr; }
+  .canvas-entry { min-height: 138px; }
 }
 .home-recent {
   display: flex;
@@ -1839,7 +1875,11 @@ button {
   white-space: pre-wrap;
   word-break: break-word;
   pointer-events: none;
-  padding: 1px 2px;
+  /* The PDF writer uses the full frame and individual glyph advances. Even
+     two CSS pixels of padding can wrap the final letter at a different zoom. */
+  padding: 0;
+  font-kerning: none;
+  font-variant-ligatures: none;
   overflow: hidden;
   height: 100%;
 }

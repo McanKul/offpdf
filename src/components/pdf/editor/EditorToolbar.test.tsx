@@ -11,6 +11,7 @@ function render(
   tool: EditorTool,
   showOriginal: Partial<EditorToolbarProps["showOriginal"]> = {},
   align?: EditorToolbarProps["align"],
+  canCopy = false,
 ): string {
   return renderToStaticMarkup(
     <EditorToolbar
@@ -26,8 +27,9 @@ function render(
         canRedo: false,
         onUndo: noop,
         onRedo: noop,
-        canCopy: false,
+        canCopy,
         onCopy: noop,
+        onDuplicate: noop,
         canPaste: false,
         onPaste: noop,
       }}
@@ -57,6 +59,16 @@ function byLabel(markup: string, label: string): string | undefined {
 const KEY = { metaKey: false, ctrlKey: false, altKey: false };
 
 describe("EditorToolbar", () => {
+  it.each([true, false])("shows Duplicate with its shortcut, sharing Copy eligibility (%s)", (canCopy) => {
+    const markup = render("select", {}, undefined, canCopy);
+    const duplicate = byLabel(markup, "Duplicate")!;
+    expect(attr(duplicate, "aria-keyshortcuts")).toBe("Control+D Meta+D");
+    expect(markup).toContain(">Duplicate</button>");
+    for (const label of ["Duplicate", "Copy"]) {
+      expect(attr(byLabel(markup, label)!, "disabled") === undefined).toBe(canCopy);
+    }
+  });
+
   it("lists the tools in the spec order: Select · Hand · Edit text · Add text · Image · Draw · Link | Shapes | Redaction | Markup", () => {
     const labels = buttons(render("select"))
       .filter((b) => attr(b, "aria-pressed") !== undefined || attr(b, "aria-label") === "Shapes")

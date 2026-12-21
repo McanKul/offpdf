@@ -17,6 +17,8 @@
 //! ops with hundreds of edits is checked in O(n log k).
 
 mod edited;
+mod native;
+mod ordering;
 
 use crate::pdf_engine::text_edit::content::PageContent;
 use crate::pdf_engine::text_edit::context::SnapshotContext;
@@ -24,9 +26,9 @@ use crate::pdf_engine::text_edit::encode::REPLACEMENT_OPERATORS;
 use crate::pdf_engine::text_edit::lexer::Span;
 use crate::pdf_engine::text_edit::limits::{DRIFT_TOLERANCE_PT, STATE_EPSILON, SYNTH_SPACE_EM};
 use crate::pdf_engine::text_edit::reasons::{EditProblemCode, TextReason};
-use crate::pdf_engine::text_edit::rewrite::{ImagePlan, PagePlan, Splice};
+use crate::pdf_engine::text_edit::rewrite::{PagePlan, Splice};
 use crate::pdf_engine::text_edit::runs::TextRun;
-use crate::pdf_engine::text_edit::state::{same_state, same_state_except, StateField};
+use crate::pdf_engine::text_edit::state::same_state;
 use crate::pdf_engine::text_edit::walker::{walk_page, PageWalk, ShowRecord, WalkMode};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -250,7 +252,7 @@ fn member_ends(plan: &PagePlan, regions: &[Span]) -> Vec<(usize, usize, usize)> 
     for (r, run) in plan.runs.iter().enumerate() {
         for (m, s) in run.splices.iter().enumerate() {
             if let Some(region) = index.get(&s.joined.start).and_then(|k| regions.get(*k)) {
-                out.push((region.end, r, m));
+                out.push((plan.relocations.probe_position(region.end), r, m));
             }
         }
     }
@@ -311,14 +313,35 @@ pub fn walk_and_verify_with<T>(
     cancel: Option<&AtomicBool>,
     keep: impl FnOnce(PageWalk) -> T,
 ) -> Result<T, VerifyFailure> {
-    let after = walk_page(ctx, page_index, after_content, WalkMode::Edit, cancel);
+    let mut after = walk_page(ctx, page_index, after_content, WalkMode::Edit, cancel);
+    ordering::align(&mut after, plan, true)?;
     check_page(before, before_runs, &after, plan)?;
+    ordering::align(&mut after, plan, false)?;
     let kept = keep(after);
     let (probe_copy, probes) = probe_content(after_content, plan);
     let probe = walk_page(ctx, page_index, &probe_copy, WalkMode::Edit, cancel);
     drop(probe_copy);
     check_post_state(before, &probe, &probes, plan)?;
     Ok(kept)
+}
+
+/// Rehearse the exact proposed content before the new resource dictionaries
+/// exist. Never use these in-memory additions to verify an actual output file.
+pub(super) fn verify_proposed(
+    ctx: &SnapshotContext,
+    (content, before, runs): (&PageContent, &PageWalk, &[TextRun]),
+    plan: &PagePlan,
+) -> Result<(), VerifyFailure> {
+    if plan.device_fonts.is_empty() {
+        return walk_and_verify_with(ctx, plan.page_index, (content, before, runs), plan, None, drop);
+    }
+    let walk = |parts: &PageContent| super::walker::proposed_walk(ctx, parts, &plan.device_fonts);
+    let mut after = walk(content);
+    ordering::align(&mut after, plan, true)?;
+    check_page(before, runs, &after, plan)?;
+    drop(after);
+    let (probe, probes) = probe_content(content, plan);
+    check_post_state(before, &walk(&probe), &probes, plan)
 }
 
 /// Checks 1–5.
@@ -332,9 +355,13 @@ fn check_page(
         return Err(VerifyFailure::PageRefused(r));
     }
     let regions = after_regions(&plan.splices);
-    let image_regions = image_regions(plan, &regions);
+    let vectors = if plan.native_regions.is_empty() && plan.native_splices.is_empty() {
+        None
+    } else {
+        Some(native::check(before, after, plan, &regions)?)
+    };
     if !seams::grammar_skipped() {
-        check_grammar(after, &regions, &image_regions)?;
+        check_grammar(after, &regions, &image_regions(plan, &regions), vectors.as_ref())?;
     }
     let map = SpanMap::new(&plan.splices);
     let edited = pair_records(before, after, plan, &regions, &map)?;
@@ -345,24 +372,20 @@ fn check_page(
             return Err(VerifyFailure::RecordUnpaired { index: j });
         }
     }
-    check_paints(before, after, &regions, &map, &plan.images)?;
+    check_paints(before, after, &regions, &map, plan, vectors.as_ref())?;
     for run in &plan.runs {
         edited::check_edited_run(before, before_runs, after, plan, &edited, run)?;
     }
     Ok(())
 }
 
-/// The after-content regions of the two zero-length inserts around each moved image.
+/// Only planner-generated image splices may introduce image or clip operators.
 fn image_regions(plan: &PagePlan, regions: &[Span]) -> Vec<Span> {
     let mut out = Vec::new();
     for (k, s) in plan.splices.iter().enumerate() {
-        // The two zero-length inserts sit exactly at the moved `Do`'s start and end; no byte is
-        // inspected, so a text replacement containing `q`/`Q` is never mistaken for one.
-        let image = plan.images.iter().any(|im| {
-            s.part == im.part
-                && s.joined.start == s.joined.end
-                && (s.joined.start == im.span.start || s.joined.start == im.span.end)
-        });
+        let image = plan.images.iter().any(|im| s.part == im.part
+            && (s.joined.start == im.covered.start || s.joined.start == im.span.end)
+            && im.splices().contains(s));
         if image {
             if let Some(region) = regions.get(k) {
                 out.push(region.clone());
@@ -377,6 +400,7 @@ fn check_grammar(
     after: &PageWalk,
     regions: &[Span],
     image_regions: &[Span],
+    vectors: Option<&native::Slots>,
 ) -> Result<(), VerifyFailure> {
     for op in &after.ops {
         let Some(k) = region_near(regions, &op.span) else {
@@ -388,11 +412,16 @@ fn check_grammar(
                 op: "splice boundary",
             });
         }
+        // Only the exact native subset has already passed its own path
+        // grammar. All text and image slots still use their normal checks.
+        if vectors.is_some_and(|v| region_near(&v.written, &op.span).is_some()) {
+            continue;
+        }
         let image = regions
             .get(k)
             .is_some_and(|r| image_regions.iter().any(|i| i == r));
         let allowed = if image {
-            matches!(op.operator.as_str(), "q" | "cm" | "Q")
+            matches!(op.operator.as_str(), "q" | "cm" | "Q" | "Do" | "re" | "W" | "n")
         } else {
             REPLACEMENT_OPERATORS.contains(&op.operator)
         };
@@ -525,83 +554,110 @@ fn unpaired_paint(index: usize) -> VerifyFailure {
     }
 }
 
-/// Check 2 (paints) and 4: same count, paired by span, same id-free kind and full state. A moved
-/// image is the one paint whose CTM is allowed to differ: it must be exactly the planned CTM and
-/// its bbox the planned new box, with every other state field unchanged.
+/// Keep the order and identity of every paint outside the independently
+/// checked vector slots. Only an explicitly removed Do
+/// may disappear. A replacement must be the new resource inside its own splice;
+/// graph_matches independently checks the bound image bytes, including alpha.
 fn check_paints(
     before: &PageWalk,
     after: &PageWalk,
     regions: &[Span],
     map: &SpanMap,
-    images: &[ImagePlan],
+    plan: &PagePlan,
+    vectors: Option<&native::Slots>,
 ) -> Result<(), VerifyFailure> {
-    if before.paints.len() != after.paints.len() {
-        return Err(VerifyFailure::RecordCount {
-            expected: before.paints.len(),
-            found: after.paints.len(),
-        });
+    use super::walker::PaintKind;
+    use super::state::ClipState;
+    use super::geometry::{intersect, transform_rect};
+    let expected = before.paints.len().saturating_sub(plan.images.iter().filter(|im| im.remove).count());
+    if expected != after.paints.len() {
+        return Err(VerifyFailure::RecordCount { expected, found: after.paints.len() });
     }
-    let mut by_span: HashMap<(usize, usize), usize> = HashMap::new();
-    for (j, p) in after.paints.iter().enumerate() {
-        match p.span.as_ref() {
-            Some(s) if region_near(regions, s).is_none() => {
-                by_span.insert((s.start, s.end), j);
-            }
-            _ => return Err(unpaired_paint(j)),
-        }
-    }
+    let mut remaining = after.paints.iter().filter(|p| {
+        !vectors.is_some_and(|v| p.span.as_ref().is_some_and(|s| region_near(&v.written, s).is_some()))
+    });
+    let by_span: HashMap<_,_> = plan.images.iter().map(|im| (im.span.clone(), im)).collect();
     for (i, p) in before.paints.iter().enumerate() {
         let span = p.span.as_ref().ok_or_else(|| unpaired_paint(i))?;
-        let mapped = map.map(span);
-        let a = by_span
-            .get(&(mapped.start, mapped.end))
-            .and_then(|j| after.paints.get(*j))
-            .ok_or_else(|| unpaired_paint(i))?;
-        if p.kind != a.kind {
-            return Err(VerifyFailure::PaintChanged {
-                index: i,
-                field: "kind",
-            });
+        if vectors.is_some_and(|v| region_near(&v.original, span).is_some()) {
+            continue;
         }
-        match images.iter().find(|im| im.span == *span) {
-            Some(image) => {
-                same_state_except(&p.state, &a.state, &[StateField::Ctm])
-                    .map_err(|field| VerifyFailure::PaintChanged { index: i, field })?;
-                let same_ctm = same_matrix(&image.new_ctm, &a.state.ctm);
-                if !same_ctm {
-                    return Err(VerifyFailure::PaintChanged {
-                        index: i,
-                        field: "ctm",
-                    });
-                }
-                let same_bbox = a.bbox.is_some_and(|b| {
-                    b.iter()
-                        .zip(&image.new_bbox)
-                        .all(|(x, y)| close_pt(*x, *y))
-                });
-                if !same_bbox {
-                    return Err(VerifyFailure::PaintChanged {
-                        index: i,
-                        field: "bbox",
-                    });
-                }
+        let image = by_span.get(span).copied();
+        let changed = |field| VerifyFailure::PaintChanged { index: i, field };
+        if let Some(im) = image {
+            if !matches!(&p.kind, PaintKind::ImageXObject { name, .. } if *name == im.old_name) {
+                return Err(changed("source kind"));
             }
-            None => {
-                same_state(&p.state, &a.state)
-                    .map_err(|field| VerifyFailure::PaintChanged { index: i, field })?;
+            if im.remove { continue; }
+        }
+        let a = remaining.next().ok_or_else(|| unpaired_paint(i))?;
+        let target = a.span.as_ref().ok_or_else(|| unpaired_paint(i))?;
+        if let Some((name, _)) = image.and_then(|im| im.replacement.as_ref()) {
+            let matched = region_near(regions, target)
+                .and_then(|k| regions.get(k).zip(plan.splices.get(k)))
+                .is_some_and(|(region, splice)| {
+                    inside(target, region) && image.is_some_and(|im| splice.joined == im.covered)
+                });
+            if !matched || !matches!(&a.kind, PaintKind::ImageXObject { name: n, .. } if n == name.as_bytes()) {
+                return Err(changed("replacement"));
+            }
+        } else {
+            if map.map(span) != *target || region_near(regions, target).is_some() {
+                return Err(unpaired_paint(i));
+            }
+            if p.kind != a.kind { return Err(changed("kind")); }
+        }
+        // A bare BT/ET can leave a different font and text parameters.
+        // Path and image paint never read them. Keep checking all graphics
+        // fields, and the complete text state on every actual show.
+        let adjusted;
+        let baseline = if plan.relocations.includes(target)
+            && matches!(p.kind, PaintKind::ImageXObject { .. } | PaintKind::Path(_)) {
+            adjusted = super::state::StateDigest { text: a.state.text.clone(), ..(*p.state).clone() };
+            &adjusted
+        } else { &*p.state };
+        if let Some(im) = image {
+            let mut expected_state = baseline.clone();
+            expected_state.ctm = im.new_ctm;
+            expected_state.clip = p.parent_image_clip().clone();
+            if let Some([x, y, w, h]) = im.clip {
+                let clip = transform_rect(&im.new_ctm, [x, y, x+w, y+h]);
+                let expected_clip = match p.parent_image_clip() {
+                    ClipState::None => clip,
+                    ClipState::Rect(old) => intersect(*old, clip),
+                    ClipState::Complex => return Err(changed("clip")),
+                };
+                expected_state.clip = if p.tilted_picture() {
+                    // A complex clip alone proves nothing: compare its verified
+                    // local rectangle, parent and all transformed bounds.
+                    let crop = a.local_crop.as_ref().ok_or_else(||changed("tilted crop"))?;
+                    if !a.tilted_picture() || &crop.parent != p.parent_image_clip() ||
+                        !crop.region.iter().zip([x,y,x+w,y+h]).all(|(v,t)|close_pt(*v,t)) ||
+                        !a.visible_image_bounds().iter().zip(expected_clip).all(|(v,t)|close_pt(*v,t)) {
+                        return Err(changed("tilted crop"));
+                    }
+                    ClipState::Complex
+                } else { ClipState::Rect(expected_clip) };
+            }
+            same_state(&expected_state, &a.state).map_err(changed)?;
+            let raw = transform_rect(&im.new_ctm, [0., 0., 1., 1.]);
+            if !a.bbox.is_some_and(|b| b.iter().zip(raw).all(|(x,y)| close_pt(*x,y))) {
+                return Err(changed("bbox"));
+            }
+        } else {
+            same_state(baseline, &a.state).map_err(changed)?;
+            if (vectors.is_some() || plan.relocations.active()) && p.bbox != a.bbox {
+                return Err(changed("unmodified bounds"));
             }
         }
     }
+    if remaining.next().is_some() { return Err(unpaired_paint(expected)); }
     Ok(())
 }
 
 fn close_pt(a: f64, b: f64) -> bool {
     (a - b).abs() <= crate::pdf_engine::text_edit::limits::STATE_EPSILON
         * 1f64.max(a.abs()).max(b.abs())
-}
-
-fn same_matrix(a: &[f64; 6], b: &[f64; 6]) -> bool {
-    a.iter().zip(b).all(|(x, y)| close_pt(*x, *y))
 }
 
 /// Check 6: the state after each replaced region (probe record) equals the original state after

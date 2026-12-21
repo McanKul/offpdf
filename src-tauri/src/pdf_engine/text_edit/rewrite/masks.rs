@@ -294,6 +294,13 @@ impl<'d> MaskFonts<'d> {
         }
     }
 
+    pub(super) fn device_font(&mut self, font: &super::device_fonts::Program) {
+        self.fonts.insert(font.model.key, FontBoxes {
+            program: Some((ProgramKind::Sfnt, font.bytes.clone())),
+            ..Default::default()
+        });
+    }
+
     /// Outlines, once per font and GID, every glyph of `glyphs` whose font program ttf-parser
     /// can draw (fonts in first-seen order, so the budget is spent deterministically).
     pub(crate) fn prepare<'m>(
