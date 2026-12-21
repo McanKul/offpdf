@@ -4,12 +4,13 @@
 #[cfg(test)]
 // the module is test-only (declared under #[cfg(all(test, unix))]); this line ends the API scan
 use super::corpus::{self, CorpusDoc};
-use super::{DocReport, Operation, Step, Timing};
+use super::{DocReport, Operation, ParagraphTally, Step, Timing};
 use crate::error::AppError;
 use crate::pdf_engine::text_edit::dto::{
     ImageOccurrenceDto, PageTextDto, TextPreviewDto, TextRunDto,
 };
 use crate::pdf_engine::text_edit::engines::RunOpts;
+use crate::pdf_engine::text_edit::paragraphs::{self, ParagraphCapability, ParagraphConfidence};
 use crate::pdf_engine::text_edit::poppler::pdftotext_words;
 use crate::pdf_engine::text_edit::rewrite::{ImageEditIn, MoveIn, SourceTextStyleIn};
 use crate::pdf_engine::text_edit::service;
@@ -17,7 +18,7 @@ use crate::pdf_engine::text_edit::tests_e2e::preview::edit_in;
 use crate::pdf_engine::text_edit::tests_e2e::E2e;
 use serde::Serialize;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
@@ -78,12 +79,42 @@ pub(crate) fn measure(t: &E2e, doc: &CorpusDoc) -> (DocReport, Timing) {
         }
     }
     timing.inspect_ms = ms(started);
+    // The page's `/Rotate` only picks the confidence of a finished group; it does not change
+    // the work, so the timing run passes 0.
+    let started = Instant::now();
+    for page in &pages {
+        let dto = &page.dto;
+        std::hint::black_box(paragraphs::detect(&dto.runs, &dto.layers, 0, dto.page_reason.is_some()));
+    }
+    timing.group_ms = ms(started);
     for page in &pages {
         tally_page(&mut report, &page.dto);
+        tally_paragraphs(&mut report.paragraphs, &page.dto);
     }
     report.text_edit = text_edit(t, &src, &info.fingerprint, &pages, &mut timing);
     report.image_move = image_move(t, &src, &info.fingerprint, &pages, &mut timing);
     (report, timing)
+}
+
+fn tally_paragraphs(tally: &mut ParagraphTally, dto: &PageTextDto) {
+    let mut units = BTreeSet::new();
+    for p in &dto.paragraphs {
+        tally.candidates += 1;
+        if let Some(unit) = &p.unit {
+            units.insert(unit.as_str());
+        }
+        if p.lines.len() > 1 {
+            tally.multi_line += 1;
+            if p.capability == ParagraphCapability::Edit && p.confidence == ParagraphConfidence::High {
+                tally.editable_multi_line += 1;
+            }
+        }
+        if p.confidence == ParagraphConfidence::Low {
+            let code = p.reason.as_ref().map_or_else(|| "NO_REASON".into(), code_of);
+            *tally.low.entry(code).or_default() += 1;
+        }
+    }
+    tally.units += units.len() as u32;
 }
 
 fn tally_page(report: &mut DocReport, dto: &PageTextDto) {

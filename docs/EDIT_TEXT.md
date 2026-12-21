@@ -333,6 +333,39 @@ The codes are append-only from this release. The single source of truth is
 [`src/lib/editor/text-reasons.json`](../src/lib/editor/text-reasons.json); see
 [`EDIT_MODEL.md`](../src/lib/editor/EDIT_MODEL.md#adding-a-reason-code) for how a code is added.
 
+### Paragraph candidates
+
+Inspecting a page also groups its visible lines into paragraph candidates
+(`paragraphs` in the page DTO, #169). Detection is read-only: it reads the
+lines the page already has and never changes the document. A candidate lists
+its lines top to bottom, the box around them in PDF user space, a confidence,
+and what may be offered for it as one object (`edit`, `move` or `inspect`).
+Its ID is the first line's ID. The lines of one list item, or of one line set
+in several fonts, form a visual unit: they move together but reflow separately.
+
+Two lines join a paragraph only when both can be edited (so both come from the
+page's own `/Contents`) and are each at least 2 em wide. They must share the
+baseline direction, PDF layer, font, colour and left edge (within half an em),
+differ in size by at most 6 %, and follow each other at 0.84–1.65 em. Table
+cells, list items and lines of another column stay apart. Pieces of one visual
+line are at most 0.75 em apart. A line that could continue two paragraphs joins
+neither.
+
+| Code | When | `capability` |
+| --- | --- | --- |
+| `PAGE_REFUSED` | The page itself is refused | `inspect` |
+| `LINE_REFUSED` | A line of the candidate cannot change; each line keeps its own code | `move` when every line can move, else `inspect` |
+| `TOO_MANY_LINES` | The page has more than 5,000 visible lines, so none is grouped: one candidate per line | the line's own |
+| `NOT_HORIZONTAL` | A candidate or unit of several lines does not run left to right on the displayed page | `inspect` |
+| `AMBIGUOUS_CONTINUATION` | A line could continue more than one paragraph | the line's own when it stands alone, else `inspect` |
+
+The last three give the candidate low confidence: it is a proposal only, never
+one editable object, and each of its lines keeps the capability of its run. A
+low-confidence candidate or unit of several lines is always `inspect`. `reason`
+holds the first code that applies, so a low-confidence candidate with a refused
+line reports `LINE_REFUSED`. Until the canvas reads these candidates (#170), it
+still groups lines with its own copy of the same rules.
+
 ## 7. Messages and Save-time errors
 
 ### While you edit
@@ -614,6 +647,7 @@ failure is `EDIT_VERIFY_FAILED` ("too large to verify"), never a skipped check.
 | Page model | 160 MiB per page for the model, the font models it keeps and its #33 Classify pass together (the lexed operators are dropped once the page is walked). Unused fonts of the page's resources are kept only within 32 MiB and a quarter of the room left, else left out. At most about 131,000 one-glyph shows under one state; 3,000 lines with a `Tm` per glyph hold 89–112 MiB |
 | Fonts | program 16 MiB decoded; ToUnicode 2 MiB and 131,072 mappings; `/W` 65,536 entries |
 | Edits | 1,000 characters per line; 200 changed lines per page; 500 per Save |
+| Paragraphs | 5,000 visible lines per page are grouped; a page with more groups none (`TOO_MANY_LINES`) |
 | Tolerances | glyph drift 0.01 pt; join baseline 0.01 pt; join gap ±0.3 em; Poppler word boxes 0.05 pt; pixel channel difference 24; at most 8 differing pixels outside the edited glyph boxes; at most 2 in other runs' glyph boxes outside the edited glyphs' own boxes (grown by 1 pixel), and 2 of a neighbour's ink lost under the new glyphs |
 | Rendering for A5 | at most 96 DPI and 25 million pixels per page; a page that would render below 25 DPI fails closed |
 | Subprocesses | 120 s timeout each; `pdftotext` output 16 MiB; qpdf JSON 64 MiB |
@@ -625,6 +659,11 @@ Measured by the test suite on 2026-10-03 (debug build): a page of 100,000
 one-glyph shows holds an 84 MiB model and its Classify pass 22 MiB more; planning
 an edit on it adds 103 MiB, and its preview peaks at 209 MiB for the whole
 process; saving three pages of 30,000 shows peaks at 66 MiB (one page: 54 MiB).
+
+Paragraph grouping sorts the lines once and compares each line with at most 17
+nearby paragraph ends. Measured on 2026-12-21
+(release build, Apple M5): 5,000 lines in one column or in four columns group
+in about 2.5 ms, and 20,000 lines over the budget take about 3 ms.
 
 ## 11. Compatibility matrix
 
@@ -880,7 +919,7 @@ same-named folders):
 | Page model | `context.rs`, `geometry.rs` (strict boxes and orientation), `state.rs`, `structure.rs` (optional content, ActualText, structure order), `walker.rs` (+ `walker/`, incl. the per-page byte budget and font charging), `runs.rs` (+ `runs/`, incl. `forms.rs`: Form XObject lines), `order.rs` |
 | Write | `encode.rs` (numbers, grammar), `rewrite.rs` (+ `rewrite/`: `plan_page`), `fit.rs` (word spacing; `fit/estimate.rs`, test-only, is the width estimate the frontend golden is checked against), `apply.rs` (qpdf update) |
 | Verify | `verify.rs` (re-walk), `graph.rs` (canonical whole-graph digest), `poppler.rs` (+ `poppler/words.rs`: words and neighbours; `poppler/ink.rs`: neighbour ink; `poppler/near.rs`: the model's glyphs around the edit), `gate.rs` (+ `gate/`: Phase A, Phase B, `join.rs` token-neutral joins), `preview.rs` |
-| Integration | `cache.rs`, `dto.rs`, `service.rs`, `export.rs` (+ `export/map.rs`: Save), `commands/text_edit.rs` (4 Tauri commands) |
+| Integration | `cache.rs`, `dto.rs`, `paragraphs.rs` (+ `paragraphs/`: paragraph candidates over the page DTO), `service.rs`, `export.rs` (+ `export/map.rs`: Save), `commands/text_edit.rs` (4 Tauri commands) |
 | #33 classifier | `pdf_engine/source_content.rs`, an adapter over the page model; `service::inspect_page` builds every "can / can't be changed" from it |
 
 Frontend: `src/lib/editor/{sourceText,sourceTextCopy}.ts` (pure helpers, copy),

@@ -14,6 +14,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
+  ParagraphCandidate,
+  ParagraphReason,
   SourceTextStyle,
   TextEditIn,
   TextEditVerdict,
@@ -89,6 +91,13 @@ function hasKind(kind: string, v: unknown): boolean {
 type Obj = Record<string, unknown>;
 const has = (o: Obj, ...k: string[]) => k.every((key) => Object.prototype.hasOwnProperty.call(o, key));
 
+/** Optional keys Rust leaves out of the JSON when they are absent. */
+const OMITTED: Record<string, string> = { TextRunDto: "moveOnly", ParagraphDto: "unit" };
+/** Every paragraph code, in priority order; a missing or extra code fails `npm run typecheck`. */
+const PARAGRAPH_REASONS: Record<ParagraphReason, 0> = {
+  PAGE_REFUSED: 0, LINE_REFUSED: 0, TOO_MANY_LINES: 0, NOT_HORIZONTAL: 0, AMBIGUOUS_CONTINUATION: 0,
+};
+
 const DTOS: { name: string; kinds: Record<string, string>; is: (o: Obj) => boolean }[] = [
   {
     name: "TextSourceDto",
@@ -100,8 +109,17 @@ const DTOS: { name: string; kinds: Record<string, string>; is: (o: Obj) => boole
     kinds: kinds<PageText>({
       fingerprint: "string", pageIndex: "number", pageReason: "string?", runs: "object[]",
       artwork: "object[]", images: "object[]", fonts: "object[]", layers: "object[]", hasOptionalContent: "boolean",
+      paragraphs: "object[]",
     }),
     is: (o) => has(o, "runs", "images", "fonts"),
+  },
+  {
+    name: "ParagraphDto",
+    kinds: kinds<ParagraphCandidate>({
+      id: "string", lines: "string[]", bounds: "object", unit: "string", confidence: "string",
+      capability: "string", reason: "string?",
+    }),
+    is: (o) => has(o, "lines", "confidence"),
   },
   {
     name: "NativePaintDto",
@@ -228,9 +246,9 @@ describe.skipIf(!fixtureExists)("sourceTextContract: TS types == text-edit-dto-c
       const samples = all.filter(dto.is);
       expect(samples.length, `no ${dto.name} sample in the contract file`).toBeGreaterThan(0);
       for (const sample of samples) {
-        // Rust omits moveOnly on ordinary runs, including the canonical editable sample.
+        // Rust omits moveOnly on ordinary runs, and unit on candidates outside a unit.
         const expected = Object.keys(dto.kinds).filter((key) =>
-          dto.name !== "TextRunDto" || key !== "moveOnly" || has(sample, key));
+          OMITTED[dto.name] !== key || has(sample, key));
         expect(Object.keys(sample).sort(), dto.name).toEqual(expected.sort());
         for (const key of expected) {
           const kind = dto.kinds[key];
@@ -242,13 +260,15 @@ describe.skipIf(!fixtureExists)("sourceTextContract: TS types == text-edit-dto-c
 
   it("DTO-03 reason, page reason, problem and warning codes are canonical SCREAMING_SNAKE codes", () => {
     const runOrPage = new Set([...list("run"), ...list("page")]);
+    const paragraph = new Set(list("paragraph"));
     const problems = new Set(list("problem"));
     const warnings = new Set(list("warning"));
     const codes: string[] = [];
     for (const o of all) {
       for (const field of ["reason", "pageReason"]) {
         if (typeof o[field] !== "string") continue;
-        expect(runOrPage.has(o[field] as string), `${field} ${String(o[field])}`).toBe(true);
+        const pool = field === "reason" && has(o, "lines", "confidence") ? paragraph : runOrPage;
+        expect(pool.has(o[field] as string), `${field} ${String(o[field])}`).toBe(true);
         codes.push(o[field] as string);
       }
       if (typeof o.code !== "string") continue;
@@ -259,6 +279,10 @@ describe.skipIf(!fixtureExists)("sourceTextContract: TS types == text-edit-dto-c
     }
     expect(codes.length).toBeGreaterThan(0);
     for (const code of codes) expect(code).toMatch(/^[A-Z][A-Z0-9_]*$/);
+  });
+
+  it("paragraph codes are exactly the text-reasons.json list, in priority order", () => {
+    expect(Object.keys(PARAGRAPH_REASONS)).toEqual(list("paragraph"));
   });
 
   it("DTO move is a TextVec with exactly x and y", () => {
@@ -278,6 +302,10 @@ describe.skipIf(!fixtureExists)("sourceTextContract: TS types == text-edit-dto-c
       if (has(o, "familyHint")) expect(["serif", "sans", "mono"]).toContain(o.familyHint);
       if (has(o, "faces") && typeof o.face === "string") expect(["regular", "bold", "italic", "boldItalic"]).toContain(o.face);
       if (has(o, "field") && o.field !== null) expect(["size", "face", "colour"]).toContain(o.field);
+      if (has(o, "lines", "confidence")) {
+        expect(["high", "low"]).toContain(o.confidence);
+        expect(["edit", "move", "inspect"]).toContain(o.capability);
+      }
     }
   });
 

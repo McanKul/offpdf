@@ -153,6 +153,16 @@ fn totals(out: &mut String, docs: &[DocReport]) {
     );
     let _ = writeln!(
         out,
+        "- Paragraphs: {} candidates, {} of several lines ({} editable as one), {} visual units, \
+         {} with low confidence",
+        sum(|d| d.paragraphs.candidates),
+        sum(|d| d.paragraphs.multi_line),
+        sum(|d| d.paragraphs.editable_multi_line),
+        sum(|d| d.paragraphs.units),
+        sum(|d| d.paragraphs.low.values().sum()),
+    );
+    let _ = writeln!(
+        out,
         "- Images: {} of {} movable",
         sum(|d| d.images.changeable),
         sum(|d| d.images.total)
@@ -203,7 +213,7 @@ fn document_row(d: &DocReport, t: Option<&Timing>) -> String {
         .and_then(|t| t.peak_rss_mib)
         .map_or("—".into(), |v| format!("{v:.0}"));
     format!(
-        "| `{}` | {} | {} | {} | {} / {} / {} | {} | {} / {} | {} | {} | {} | {} | {} | {} | {} | {} | {rss} |",
+        "| `{}` | {} | {} | {} | {} / {} / {} | {} | {} / {} / {} | {} | {} / {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {rss} |",
         d.id,
         d.traits.join(", "),
         step_cell(&d.open),
@@ -212,6 +222,10 @@ fn document_row(d: &DocReport, t: Option<&Timing>) -> String {
         d.text_lines.move_only,
         d.text_lines.total,
         reasons_cell(&d.text_lines.refused),
+        d.paragraphs.editable_multi_line,
+        d.paragraphs.multi_line,
+        d.paragraphs.candidates,
+        reasons_cell(&d.paragraphs.low),
         d.images.changeable,
         d.images.total,
         reasons_cell(&d.images.refused),
@@ -220,6 +234,7 @@ fn document_row(d: &DocReport, t: Option<&Timing>) -> String {
         time(|t| t.open_ms),
         time(|t| t.check_ms),
         time(|t| t.inspect_ms),
+        time(|t| t.group_ms),
         time(|t| t.preview_ms),
         time(|t| t.save_ms),
     )
@@ -230,13 +245,13 @@ fn documents(out: &mut String, report: &Report) {
     let _ = writeln!(
         out,
         "| Document | Traits | Open | Page refusals | Lines editable / can move / total | \
-         Line refusals | \
+         Line refusals | Paragraphs editable / multi-line / all | Low confidence | \
          Images movable / total | Image refusals | Text edit | Image move | Open ms | \
-         qpdf check ms | Inspect ms | Preview ms | Save ms | Peak RSS MiB |"
+         qpdf check ms | Inspect ms | Grouping ms | Preview ms | Save ms | Peak RSS MiB |"
     );
     let _ = writeln!(
         out,
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     );
     for d in &report.documents {
         let t = report.timings.iter().find(|t| t.id == d.id);

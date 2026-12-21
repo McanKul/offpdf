@@ -76,6 +76,8 @@ pub struct PageTextDto {
     pub page_index: u32,
     pub page_reason: Option<TextReason>,
     pub runs: Vec<TextRunDto>,
+    /// Paragraph candidates over `runs` (#169), in reading order.
+    pub paragraphs: Vec<super::paragraphs::ParagraphDto>,
     /// Directly painted image occurrences of the page (not its text).
     pub images: Vec<ImageOccurrenceDto>,
     pub artwork: Vec<super::native_paint::NativePaintDto>,
@@ -449,7 +451,7 @@ pub fn page_text(ctx: &super::context::SnapshotContext, model: &PageModel, class
         .map(|c| (c.run_id.as_str(), c))
         .collect();
     let mut fonts = FontSet::default();
-    let runs = model
+    let runs: Vec<TextRunDto> = model
         .runs
         .iter()
         .map(|run| {
@@ -522,12 +524,19 @@ pub fn page_text(ctx: &super::context::SnapshotContext, model: &PageModel, class
             image
         })
         .collect();
+    let layers = source_layers(ctx, model, &images);
+    let paragraphs = super::paragraphs::detect(
+        &runs,
+        &layers,
+        model.walk.geometry.rotate,
+        classified.page_reason.is_some(),
+    );
     PageTextDto {
         fingerprint: model.fingerprint.to_string(),
         page_index: model.page_index,
         page_reason: classified.page_reason,
         has_optional_content: ctx.doc().catalog().is_ok_and(|c| c.has(b"OCProperties")),
-        layers: source_layers(ctx, model, &images),
+        layers,
         artwork: if classified.page_reason.is_none() {
             let mut artwork = super::native_paint::inspect(ctx, model);
             super::native_paint::bind_members(model, &images, &mut artwork);
@@ -536,6 +545,7 @@ pub fn page_text(ctx: &super::context::SnapshotContext, model: &PageModel, class
             Vec::new()
         },
         runs,
+        paragraphs,
         images,
         fonts: fonts.into_dtos(),
     }
