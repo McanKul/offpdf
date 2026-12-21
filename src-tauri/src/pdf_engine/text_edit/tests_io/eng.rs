@@ -92,6 +92,40 @@ fn eng02_timeout_kills_a_sleeping_child() {
 
 #[cfg(unix)]
 #[test]
+fn eof_is_not_process_exit_and_inherited_pipes_cannot_defeat_the_timeout() {
+    // Both directions of the race: the direct child closes its pipes before
+    // exit; the direct child exits before a short-lived helper closes them.
+    for script in ["exec /bin/sleep 2 >&- 2>&-", "/bin/sleep 2 & exit 0"] {
+        let opts = RunOpts {
+            timeout: Duration::from_millis(180),
+            ..RunOpts::default()
+        };
+        let started = Instant::now();
+        let error = run_tool(Path::new("/bin/sh"), &os(&["-c", script]), false, &opts)
+            .expect_err("both child exit and complete pipe data are required");
+        assert_eq!(error.code, "ENGINE_FAILED", "{script}");
+        assert!(error.details.unwrap().contains("took too long"));
+        assert!(started.elapsed() < Duration::from_millis(1500), "{script}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn quick_exit_keeps_the_last_bytes_of_both_pipes() {
+    let output = run_tool(
+        Path::new("/bin/sh"),
+        &os(&["-c", "printf 'first' >&2; /usr/bin/head -c 200000 /dev/zero; printf 'last'; printf ' second' >&2; exit 3"]),
+        false,
+        &RunOpts::default(),
+    ).unwrap();
+    assert_eq!(output.code, 3);
+    assert_eq!(output.stdout.len(), 200004);
+    assert!(output.stdout.ends_with(b"last"));
+    assert_eq!(output.stderr, "first second");
+}
+
+#[cfg(unix)]
+#[test]
 fn eng03_cancel_kills() {
     let cancel = AtomicBool::new(false);
     let opts = RunOpts {

@@ -164,6 +164,37 @@ fn pixel_check_counts_each_outside_pixel_once_and_marks_each_edit() {
 }
 
 #[test]
+fn identical_rows_still_open_and_close_pixel_masks() {
+    let (t, geom) = template();
+    let edits = [
+        edit_with(&t, vec![[80.0, 640.0, 120.0, 660.0]]),
+        edit_with(&t, vec![[80.0, 140.0, 120.0, 160.0]]),
+    ];
+    let src = white();
+    let mut dst = white();
+    assert_eq!(
+        check_pixels(&src, &dst, &geom, &edits, &none(), &[], DPI).unwrap(),
+        [false, false]
+    );
+    // Both mask edges are on unchanged rows. Their interiors are separated
+    // by hundreds of identical rows at the same x coordinates.
+    for x in 90..105 {
+        ink(&mut dst, x, 650);
+        ink(&mut dst, x, 150);
+    }
+    assert_eq!(
+        check_pixels(&src, &dst, &geom, &edits, &none(), &[], DPI).unwrap(),
+        [true, true]
+    );
+    for x in 90..105 {
+        ink(&mut dst, x, 400);
+    }
+    let e = check_pixels(&src, &dst, &geom, &edits, &none(), &[], DPI)
+        .expect_err("the first mask must end before the second starts");
+    assert_eq!(e, ("render", "pixels=15".to_string()));
+}
+
+#[test]
 fn image_move_allows_only_changes_in_the_old_and_new_bounds() {
     let (_, geom) = template();
     let src = white();

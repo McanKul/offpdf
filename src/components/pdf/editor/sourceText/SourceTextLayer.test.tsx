@@ -212,6 +212,26 @@ describe("SourceTextLayer", () => {
     expect(spies.onEdit).not.toHaveBeenCalled();
   });
 
+  it("drags a reversed diagonal in screen coordinates on a rotated, zoomed page", async () => {
+    const caption = run("angle", 0, 0, "Annotation", 300, 400, {
+      dir: { x: -0.8, y: -0.6 }, rect: { x: 250.2, y: 356.8, w: 55.2, h: 45.6 },
+    });
+    const layout: PageLayout = { cssWidth: 1584, cssHeight: 1224, geometry: { ...LAYOUT.geometry, rotate: 90 } };
+    const spies = mount([caption], { layout });
+    const pointer = (type: string, clientX: number, clientY: number) => act(() => {
+      layer().dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 4, button: 0, bubbles: true }));
+    });
+    const matrix = buttonFor(caption).style.transform;
+    expect(matrix).toContain("matrix(");
+    pointer("pointerdown", 759, 556);
+    pointer("pointermove", 779, 546);
+    expect(buttonFor(caption).style.transform).toBe("translate(20px, -10px) " + matrix);
+    pointer("pointerup", 779, 546);
+    await act(async () => {});
+    expect(spies.onMove).toHaveBeenCalledExactlyOnceWith(caption, { x: -5, y: 10 });
+    expect(spies.onEdit).not.toHaveBeenCalled();
+  });
+
   it("a refused line is aria-disabled and described as Can't be changed: {short}", () => {
     mount([INVOICE, SHARED]);
     const b = buttonFor(SHARED);

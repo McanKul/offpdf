@@ -7,8 +7,9 @@
 
 use super::{decoded_text, dist, font_id, TextItem, VerifyFailure};
 use crate::pdf_engine::text_edit::fonts::{face_surface, typing_surface};
+use crate::pdf_engine::text_edit::geometry::{apply_linear, display_rotation, mul};
 use crate::pdf_engine::text_edit::limits::{DRIFT_TOLERANCE_PT, JOIN_BASELINE_TOL_PT};
-use crate::pdf_engine::text_edit::rewrite::{ExpectedRun, PagePlan, RunPlan};
+use crate::pdf_engine::text_edit::rewrite::{ExpectedRun, PagePlan, RunPlan, StyleTarget};
 use crate::pdf_engine::text_edit::runs::TextRun;
 use crate::pdf_engine::text_edit::state::{same_paint, same_state_except, StateField};
 use crate::pdf_engine::text_edit::walker::{PageWalk, RecElem, ShowRecord};
@@ -33,8 +34,23 @@ fn member_records<'w>(before: &'w PageWalk, run: &RunPlan) -> Option<Vec<(usize,
 
 /// The fonts an edited glyph may use: the run's typing surface, or the face surface of the
 /// requested face, recomputed from the page (not taken from the plan).
-fn allowed_fonts(before: &PageWalk, primary: &ShowRecord, run: &RunPlan) -> Vec<(Vec<u8>, u64)> {
+fn allowed_fonts(before: &PageWalk, after: &PageWalk, plan: &PagePlan, primary: &ShowRecord, target: &StyleTarget) -> Vec<(Vec<u8>, u64)> {
     let font = primary.before.text.font.as_ref();
+    if let Some((resource, hash)) = &target.requested_font {
+        if font.is_some_and(|f| f.from_extgstate) || !target.face_changed {
+            return Vec::new();
+        }
+        let added = plan.device_fonts.values().any(|p| p.resource.as_bytes() == resource &&
+            p.model.content_hash == *hash);
+        let source = if added { after } else { before };
+        return source.page_fonts.iter()
+            .filter(|(name, m)| {
+                name == resource && m.content_hash == *hash &&
+                    m.class.is_some() && m.refusal.is_none()
+            })
+            .map(|(name, m)| (name.clone(), m.content_hash))
+            .collect();
+    }
     if font.is_some_and(|f| f.from_extgstate) {
         return font
             .map(|f| (Vec::new(), f.content_hash))
@@ -42,8 +58,8 @@ fn allowed_fonts(before: &PageWalk, primary: &ShowRecord, run: &RunPlan) -> Vec<
             .collect();
     }
     let surface = match (
-        run.target.face_changed,
-        run.target.face,
+        target.face_changed,
+        target.face,
         primary.font.as_ref(),
     ) {
         (true, Some(face), Some(model)) => face_surface(&before.page_fonts, model, face),
@@ -65,7 +81,7 @@ fn allowed_fonts(before: &PageWalk, primary: &ShowRecord, run: &RunPlan) -> Vec<
 /// One run's view of the after walk.
 struct Edited<'a> {
     exp: &'a ExpectedRun,
-    run: &'a RunPlan,
+    target: &'a StyleTarget,
     /// The before records of the members, primary first.
     members: Vec<(usize, &'a ShowRecord)>,
     /// Per member: the after record indices inside its replaced region.
@@ -106,13 +122,25 @@ pub(super) fn check_edited_run(
         what: "records",
     };
     let members = member_records(before, run).ok_or_else(records_fail)?;
-    let known = before_runs.iter().any(|r| {
-        r.reason.is_none()
-            && r.members.len() == members.len()
-            && r.members.iter().zip(&members).all(|(a, (b, _))| a == b)
+    let known = before_runs.iter().find(|r| {
+        r.members.len() == members.len() && r.members.iter().zip(&members).all(|(a, (b, _))| a == b)
     });
-    if !known {
-        return Err(records_fail());
+    let original = known.ok_or_else(records_fail)?;
+    if original.reason.is_some() {
+        let t = &run.target;
+        if !original.move_only(before)
+            || !run.continuations.is_empty()
+            || exp.move_user == (0., 0.)
+            || exp.requested_text != original.text
+            || t.size_changed
+            || t.fill_changed
+            || t.tc_changed
+            || t.face_changed
+            || t.turn != 0
+            || t.requested_font.is_some()
+        {
+            return Err(records_fail());
+        }
     }
     let regions: Vec<&Vec<usize>> = run
         .splices
@@ -126,28 +154,68 @@ pub(super) fn check_edited_run(
         })
         .collect::<Result<_, _>>()?;
     let primary_records: &[usize] = regions.first().copied().ok_or_else(records_fail)?;
-    if exp.emitted_records.first() != Some(&primary_records.len()) {
-        return Err(records_fail());
-    }
-    let recs = primary_records
-        .iter()
-        .filter_map(|j| after.records.get(*j))
-        .collect();
-    let e = Edited {
+    let mut e = Edited {
         exp,
-        run,
+        target: &run.target,
         members,
         regions,
-        recs,
+        recs: Vec::new(),
     };
-    check_glyphs(before, &e)?;
-    check_state(&e, primary_records)?;
-    check_origins(&e)?;
+    // Each additional baseline has its own expected codes, text, movement and
+    // restored pen. Every emitted record must belong to exactly one row.
+    let mut remaining = primary_records;
+    for (row, target) in std::iter::once((exp, &run.target))
+        .chain(run.continuations.iter().map(|c| (&c.expected, &c.target)))
+    {
+        let n = *row.emitted_records.first().ok_or_else(records_fail)?;
+        if n == 0 || n > remaining.len() {
+            return Err(records_fail());
+        }
+        let (records, next) = remaining.split_at(n);
+        e.exp = row;
+        e.target = target;
+        e.recs = records
+            .iter()
+            .map(|i| after.records.get(*i).ok_or_else(records_fail))
+            .collect::<Result<_, _>>()?;
+        check_glyphs(before, after, plan, &e)?;
+        if original.reason.is_some() {
+            // Compare the actual glyphs directly with the source, independently
+            // of the planner's expected codes, positions or claimed font.
+            let (_, src) = e.members.first().ok_or_else(records_fail)?;
+            let glyphs = e.glyphs();
+            if src.glyphs.len() != glyphs.len() {
+                return Err(records_fail());
+            }
+            for (old, (rec, index)) in src.glyphs.iter().zip(glyphs) {
+                let new = rec.glyphs.get(index).ok_or_else(records_fail)?;
+                let want = (
+                    old.origin.0 + exp.move_user.0,
+                    old.origin.1 + exp.move_user.1,
+                );
+                if old.code != new.code
+                    || old.text != new.text
+                    || font_id(src) != font_id(rec)
+                    || dist(want, new.origin) > DRIFT_TOLERANCE_PT
+                    || same_state_except(&src.before, &rec.before, &[]).is_err()
+                {
+                    return Err(records_fail());
+                }
+            }
+        }
+        check_state(&e, records)?;
+        check_origins(&e)?;
+        remaining = next;
+    }
+    if !remaining.is_empty() {
+        return Err(records_fail());
+    }
+    e.exp = exp;
     check_absorbed(after, &e)
 }
 
 /// Text (with synthetic spaces), codes, fonts and drawable codes.
-fn check_glyphs(before: &PageWalk, e: &Edited<'_>) -> Result<(), VerifyFailure> {
+fn check_glyphs(before: &PageWalk, after: &PageWalk, plan: &PagePlan, e: &Edited<'_>) -> Result<(), VerifyFailure> {
     let items = e.recs.iter().flat_map(|r| {
         r.elems.iter().map(move |el| match el {
             RecElem::Glyph(g) => TextItem::Glyph(
@@ -172,7 +240,7 @@ fn check_glyphs(before: &PageWalk, e: &Edited<'_>) -> Result<(), VerifyFailure> 
         .first()
         .map(|(_, r)| *r)
         .ok_or_else(|| e.fail("records"))?;
-    let allowed = allowed_fonts(before, primary, e.run);
+    let allowed = allowed_fonts(before, after, plan, primary, e.target);
     for (k, ((rec, g), (font, hash, code))) in glyphs.iter().zip(&e.exp.glyphs).enumerate() {
         let x = rec.glyphs.get(*g).ok_or_else(|| e.fail("codes"))?;
         if x.code != *code {
@@ -202,7 +270,14 @@ fn check_state(e: &Edited<'_>, primary_records: &[usize]) -> Result<(), VerifyFa
         .map(|(_, r)| *r)
         .ok_or_else(|| e.fail("records"))?;
     let primary_font = font_id(primary);
-    let t = &e.run.target;
+    let t = e.target;
+    // Origins alone cannot distinguish the orientation of a single glyph.
+    // Recompute both requested axes from the source, not the emitted Tm.
+    let axes = mul(
+        &primary.text_to_user,
+        &display_rotation(i64::from(t.turn) * 90),
+    );
+    let scale = t.tfs / primary.before.text.tfs;
     for (j, rec) in e.recs.iter().enumerate() {
         if rec.glyphs.is_empty() {
             continue;
@@ -211,6 +286,15 @@ fn check_state(e: &Edited<'_>, primary_records: &[usize]) -> Result<(), VerifyFa
         let effective = rec.text_to_user[2].hypot(rec.text_to_user[3]);
         if text.tfs != e.exp.tfs || (effective - e.exp.effective_size).abs() > SIZE_TOL_PT {
             return Err(e.fail("size"));
+        }
+        if !rec
+            .text_to_user
+            .iter()
+            .zip(axes)
+            .take(4)
+            .all(|(got, axis)| super::close_pt(*got, axis * scale))
+        {
+            return Err(e.fail("text axes"));
         }
         if text.tc != e.exp.tc {
             return Err(e.fail("tc"));
@@ -250,7 +334,14 @@ fn check_origins(e: &Edited<'_>) -> Result<(), VerifyFailure> {
             return Err(e.fail("origin"));
         }
     }
-    let t = &e.run.target;
+    let t = e.target;
+    let rotation = display_rotation(i64::from(t.turn) * 90);
+    let pivot = e
+        .members
+        .first()
+        .ok_or_else(|| e.fail("records"))?
+        .1
+        .pen_before;
     let unstyled = !t.size_changed && !t.tc_changed && !t.face_changed;
     let suffix_from = exp.glyphs.len().saturating_sub(exp.suffix_glyphs);
     for (k, (rec, g)) in e.glyphs().into_iter().enumerate() {
@@ -277,16 +368,14 @@ fn check_origins(e: &Edited<'_>) -> Result<(), VerifyFailure> {
             .map(|o| o.origin)
             .ok_or_else(|| e.fail("origin"))?;
         let shifted = k >= suffix_from && !exp.unshifted_from.is_some_and(|u| k >= u);
-        // Every kept glyph travels with a moved line; a shifted suffix glyph also takes the
-        // width-change displacement from the edit itself.
-        let expected = if shifted {
-            (
-                orig.0 + exp.move_user.0 + exp.shift_user.0,
-                orig.1 + exp.move_user.1 + exp.shift_user.1,
-            )
-        } else {
-            (orig.0 + exp.move_user.0, orig.1 + exp.move_user.1)
-        };
+        // Rotate the original offset around its baseline origin, then
+        // account for the requested translation and any width change.
+        let (dx, dy) = apply_linear(&rotation, orig.0 - pivot.0, orig.1 - pivot.1);
+        let shift = if shifted { exp.shift_user } else { (0., 0.) };
+        let expected = (
+            pivot.0 + exp.move_user.0 + dx + shift.0,
+            pivot.1 + exp.move_user.1 + dy + shift.1,
+        );
         if dist(x.origin, expected) > DRIFT_TOLERANCE_PT + JOIN_BASELINE_TOL_PT {
             return Err(e.fail("origin"));
         }

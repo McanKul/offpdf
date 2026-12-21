@@ -7,6 +7,7 @@
  * writes its exact reason into the editor's message row (B8, B9).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+import { faceOf, faceProblem, flags } from "@/lib/editor/sourceFormat";
 import { Icon } from "@/components/ui/Icon";
 import {
   LETTER_SPACING_MAX_PT,
@@ -42,23 +43,6 @@ const keep = (e: MouseEvent) => e.preventDefault();
 
 export function currentFace(run: TextRun, style: SourceTextStyle): TextFace {
   return style.face ?? run.style?.face ?? "regular";
-}
-
-function flags(face: TextFace): { bold: boolean; italic: boolean } {
-  return { bold: face === "bold" || face === "boldItalic", italic: face === "italic" || face === "boldItalic" };
-}
-
-function faceOf(bold: boolean, italic: boolean): TextFace {
-  if (bold) return italic ? "boldItalic" : "bold";
-  return italic ? "italic" : "regular";
-}
-
-/** Why `run` can't switch to `face`, or null (its own face is always fine). */
-function faceProblem(run: TextRun, face: TextFace): string | null {
-  if (!run.style || face === run.style.face) return null;
-  if (!run.style.sizeChangeable) return problemCopy("STYLE_UNAVAILABLE", [], { field: "face" });
-  if (!run.style.faces[face].available) return problemCopy("FACE_UNAVAILABLE", [], { face });
-  return null;
 }
 
 function toggleTarget(run: TextRun, style: SourceTextStyle, which: "bold" | "italic"): TextFace {

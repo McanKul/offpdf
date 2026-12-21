@@ -191,6 +191,7 @@ impl<'a> Walker<'a> {
             let state = self.digest(ex)?;
             self.mem.hold(frame.chain.len() * size_of::<ObjectId>())?;
             let paint = PaintRecord {
+                local_crop: None,
                 seq,
                 depth: frame.depth,
                 kind: PaintKind::Path(op.operator),
@@ -206,6 +207,9 @@ impl<'a> Walker<'a> {
         }
         if ex.clip_pending {
             let p = &ex.path;
+            ex.last_rectangle = p.re_rect
+                .filter(|_| !p.other && p.re_count == 1 && op.operator == Operator::n)
+                .map(|r| (op.span.end, r));
             let rect = (!p.other && p.re_count == 1 && p.re_axis)
                 .then_some(p.re_rect)
                 .flatten();
@@ -473,6 +477,7 @@ impl<'a> Walker<'a> {
         let is_oc = tag == b"OC";
         let mut entry = MarkedEntry {
             tag: Arc::from(tag),
+            oc_key: None,
             mcid: None,
             actual_text: false,
             oc: None,
@@ -508,6 +513,7 @@ impl<'a> Walker<'a> {
                 }
                 if is_oc {
                     entry.oc = Some(self.oc_state(id, value)?);
+                    entry.oc_key = Some(Arc::from(bytes.as_slice()));
                 }
             }
             _ => {}

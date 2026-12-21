@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { HomeToolsSection } from "@/components/home/HomeToolsSection";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -118,9 +118,34 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="home-intake" aria-label="Add files">
-        <WorkspaceFilePicker selectable={false} />
-      </section>
+      <div className="home-launch">
+        <section className="home-intake" aria-label="Add files">
+          <WorkspaceFilePicker selectable={false} />
+        </section>
+        <Link className="canvas-entry" to={getTool("editPdf").path} aria-labelledby="canvas-entry-title">
+          <div>
+            <h2 id="canvas-entry-title">PDF Canvas</h2>
+            <p>Edit text, move images and arrange layers on the page.</p>
+            <span className="btn btn--primary btn--sm">Edit PDF <Icon name="chevronRight" size={14} /></span>
+          </div>
+          <svg className="canvas-entry__sheet" viewBox="0 0 164 150" aria-hidden="true">
+            <g transform="rotate(8 90 85)">
+              <rect x="30" y="14" width="116" height="163" rx="3" fill="#fff" stroke="#cfdbed" />
+              <text x="43" y="55" fontFamily="Georgia,serif" fontWeight="bold" fontSize="36" fill="#163565">Aa</text>
+              <path d="M99 33h31m-31 8h22m-22 8h27M45 134h84m-84 7h67m-67 7h78" stroke="#bdcbe0" strokeWidth="3" />
+              <circle cx="103" cy="95" r="29" fill="#ffbc65" />
+              <path d="M42 118l38-44 39 44z" fill="#245ce0" />
+              <circle cx="58" cy="95" r="20" fill="#39c5ad" />
+            </g>
+            <g stroke="#245ce0" fill="white">
+              <rect x="25" y="65" width="102" height="60" fill="none" />
+              {[25,127].flatMap(x => [65,125].map(y =>
+                <rect key={x + ":" + y} x={x-3} y={y-3} width="6" height="6" />))}
+            </g>
+            <path d="M109 106l10 26 5-11 11-4z" fill="#132b52" stroke="white" strokeWidth="2" />
+          </svg>
+        </Link>
+      </div>
 
       <HomeToolsSection
         query={query}

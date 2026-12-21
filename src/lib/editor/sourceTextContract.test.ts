@@ -99,16 +99,29 @@ const DTOS: { name: string; kinds: Record<string, string>; is: (o: Obj) => boole
     name: "PageTextDto",
     kinds: kinds<PageText>({
       fingerprint: "string", pageIndex: "number", pageReason: "string?", runs: "object[]",
-      images: "object[]", fonts: "object[]",
+      artwork: "object[]", images: "object[]", fonts: "object[]", layers: "object[]", hasOptionalContent: "boolean",
     }),
     is: (o) => has(o, "runs", "images", "fonts"),
+  },
+  {
+    name: "NativePaintDto",
+    kinds: kinds<NonNullable<PageText["artwork"]>[number]>({
+      locator: "string", kind: "string", stack: "string", rank: "number", members: "string[]",
+      rect: "object", moveBounds: "object", fill: "string?", stroke: "string?", copyFill: "boolean", copyPath: "object",
+    }),
+    is: (o) => has(o, "locator", "stack", "rank"),
+  },
+  {
+    name: "SourceLayerDto",
+    kinds: kinds<NonNullable<PageText["layers"]>[number]>({ name: "string", members: "string[]" }),
+    is: (o) => has(o, "name", "members"),
   },
   {
     name: "TextRunDto",
     kinds: kinds<TextRun>({
       id: "string", order: "number", line: "number", text: "string", rect: "object", origin: "object",
       dir: "object", ascent: "number", descent: "number", caretOffsets: "number[]", editable: "boolean",
-      reason: "string?", metrics: "object?", style: "object?", substituted: "boolean",
+      moveOnly: "boolean", reason: "string?", metrics: "object?", style: "object?", substituted: "boolean",
     }),
     is: (o) => has(o, "caretOffsets", "editable"),
   },
@@ -189,7 +202,7 @@ const DTOS: { name: string; kinds: Record<string, string>; is: (o: Obj) => boole
   },
 ];
 
-const STYLE_KEYS = keys<SourceTextStyle>({ sizePt: 0, face: 0, fill: 0, letterSpacingPt: 0 });
+const STYLE_KEYS = keys<SourceTextStyle>({ turn: 0, sizePt: 0, face: 0, fill: 0, letterSpacingPt: 0, lineHeightPt: 0, spans: 0 });
 
 function objectsIn(value: unknown, out: Obj[] = []): Obj[] {
   if (Array.isArray(value)) value.forEach((v) => objectsIn(v, out));
@@ -215,8 +228,12 @@ describe.skipIf(!fixtureExists)("sourceTextContract: TS types == text-edit-dto-c
       const samples = all.filter(dto.is);
       expect(samples.length, `no ${dto.name} sample in the contract file`).toBeGreaterThan(0);
       for (const sample of samples) {
-        expect(Object.keys(sample).sort(), dto.name).toEqual(Object.keys(dto.kinds).sort());
-        for (const [key, kind] of Object.entries(dto.kinds)) {
+        // Rust omits moveOnly on ordinary runs, including the canonical editable sample.
+        const expected = Object.keys(dto.kinds).filter((key) =>
+          dto.name !== "TextRunDto" || key !== "moveOnly" || has(sample, key));
+        expect(Object.keys(sample).sort(), dto.name).toEqual(expected.sort());
+        for (const key of expected) {
+          const kind = dto.kinds[key];
           expect(hasKind(kind, sample[key]), `${dto.name}.${key}: ${kind}, got ${JSON.stringify(sample[key])}`).toBe(true);
         }
       }

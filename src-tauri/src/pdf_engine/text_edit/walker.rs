@@ -38,7 +38,7 @@ use crate::pdf_engine::text_edit::limits::{
     GLYPHS_PER_PAGE_MAX, LEX_CANCEL_EVERY_OPS, PAGE_DECODE_BUDGET, PAGE_OPS_MAX, Q_DEPTH_MAX,
 };
 use crate::pdf_engine::text_edit::reasons::TextReason;
-use crate::pdf_engine::text_edit::state::{Bytes, GState, MarkedStack, OcState, StateDigest};
+use crate::pdf_engine::text_edit::state::{Bytes, ClipState, GState, MarkedStack, OcState, StateDigest};
 use budget::{content_bytes, lex_ops, map_entry, ModelBudget};
 use lopdf::{Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
@@ -92,6 +92,8 @@ pub enum RecElem {
 #[derive(Debug, Clone)]
 pub struct ShowRecord {
     pub seq: u32,
+    /// A single ligature whose enclosing inline ActualText reads identically.
+    pub matching_ligature: bool,
     pub depth: u8,
     pub form_chain: Vec<ObjectId>,
     pub op: ShowOp,
@@ -146,10 +148,15 @@ pub enum PaintKind {
 pub struct XObjectUse {
     pub id: ObjectId,
     pub shared_path: bool,
+    /// A bounded, self-contained image plane. The source classifier remains
+    /// conservative; the occurrence editor never changes either stream.
+    pub verified_plane: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct PaintRecord {
+    /// A verified, isolated clip belonging to this invocation only.
+    pub local_crop: Option<Box<LocalCrop>>,
     pub seq: u32,
     pub depth: u8,
     pub kind: PaintKind,
@@ -160,6 +167,40 @@ pub struct PaintRecord {
     pub form_chain: Vec<ObjectId>,
     pub local_span: Span,
     pub xobject: Option<XObjectUse>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalCrop {
+    pub span: Span,
+    pub region: [f64; 4],
+    pub parent: ClipState,
+}
+
+impl PaintRecord {
+    pub fn unsupported_mask(&self) -> bool {
+        self.state.gs.soft_mask || (self.masked && !self.xobject.is_some_and(|x| x.verified_plane))
+    }
+
+    /// Only offer frame moves for our own orthogonal (rotated, never skewed)
+    /// placements. The resource name is not a substitute for a matrix check.
+    pub fn tilted_picture(&self) -> bool {
+        let [a,b,c,d,_,_] = self.state.ctm;
+        let area = a.hypot(b) * c.hypot(d);
+        matches!(&self.kind, PaintKind::ImageXObject {name,..} if name.starts_with(b"OffPDFImage"))
+            && !super::geometry::axis_aligned(&self.state.ctm)
+            && area.is_finite() && area > 1e-10 && (a*c+b*d).abs() <= area * 1e-8
+    }
+
+    pub fn visible_image_bounds(&self) -> [f64;4] {
+        if let Some(crop) = &self.local_crop {
+            return super::geometry::transform_rect(&self.state.ctm, crop.region);
+        }
+        self.bbox.unwrap_or_default()
+    }
+
+    pub fn parent_image_clip(&self) -> &ClipState {
+        self.local_crop.as_ref().map_or(&self.state.clip, |c| &c.parent)
+    }
 }
 
 pub struct PageWalk {
@@ -197,7 +238,7 @@ impl PageWalk {
         self.line_before
             .binary_search_by_key(&seq, |(s, _)| *s)
             .ok()
-            .map(|i| self.line_before[i].1)
+            .and_then(|i| self.line_before.get(i).map(|(_, line)| *line))
     }
 
     fn empty(page_id: ObjectId, geometry: PageGeometry) -> PageWalk {
@@ -289,7 +330,21 @@ pub(crate) fn walk_page_within(
     content: &PageContent,
     mode: WalkMode,
     cancel: Option<&AtomicBool>,
-    mut mem: ModelBudget,
+    mem: ModelBudget,
+) -> PageWalk {
+    walk_with_fonts(ctx, content, mode, cancel, mem, None)
+}
+
+/// Only the planning rehearsal can provide pending fonts. Verification of a
+/// rendered file always resolves fonts strictly from its PDF dictionaries.
+pub(super) fn proposed_walk(ctx: &SnapshotContext, content: &PageContent,
+    fonts: &super::device_fonts::Additions) -> PageWalk {
+    walk_with_fonts(ctx, content, WalkMode::Edit, None, ModelBudget::new(content_bytes(content)), Some(fonts))
+}
+
+fn walk_with_fonts(
+    ctx: &SnapshotContext, content: &PageContent, mode: WalkMode, cancel: Option<&AtomicBool>,
+    mut mem: ModelBudget, proposed_fonts: Option<&super::device_fonts::Additions>,
 ) -> PageWalk {
     let doc = ctx.doc();
     let page_id = content.page_id;
@@ -320,6 +375,7 @@ pub(crate) fn walk_page_within(
         Err(what) => return walk.refused(TextReason::MalformedContent, what),
     };
     let mut w = Walker {
+        proposed_fonts,
         ctx,
         doc,
         mode: mode.clone(),
@@ -343,6 +399,7 @@ pub(crate) fn walk_page_within(
         operand_nodes: nodes,
         form_paints: 0,
         hashes: HashMap::new(),
+        alpha_planes: xobj::AlphaPlanes::default(),
         direct_hashes: HashMap::new(),
         oc_states: HashMap::new(),
         gs_others: HashMap::new(),
@@ -471,6 +528,9 @@ pub(crate) struct Exec {
     pub text_clip: bool,
     pub path: PathState,
     pub clip_pending: bool,
+    /// End of the clip operator sequence and bounds of its single rectangle,
+    /// even if that rectangle is tilted. Never used as a general clip.
+    pub last_rectangle: Option<(usize, [f64; 4])>,
     /// `tm` carries an advance the model cannot know (cleared by `BT` and every line move).
     pub pen_unknown: bool,
     /// A `Q` inside this text object restored a state saved under other text matrices, or under
@@ -497,6 +557,7 @@ impl Exec {
             text_clip: false,
             path: PathState::default(),
             clip_pending: false,
+            last_rectangle: None,
             pen_unknown: false,
             tm_unsettled: false,
             digest_memo: None,
@@ -525,6 +586,7 @@ impl Exec {
 }
 
 pub(crate) struct Walker<'a> {
+    pub proposed_fonts: Option<&'a super::device_fonts::Additions>,
     pub ctx: &'a SnapshotContext,
     pub doc: &'a Document,
     pub mode: WalkMode,
@@ -560,6 +622,7 @@ pub(crate) struct Walker<'a> {
     pub operand_nodes: usize,
     pub form_paints: usize,
     pub hashes: HashMap<ObjectId, u64>,
+    alpha_planes: xobj::AlphaPlanes,
     /// Deep hashes of direct values, by address (the document is borrowed for the whole walk,
     /// so an address names one value).
     pub direct_hashes: HashMap<usize, u64>,

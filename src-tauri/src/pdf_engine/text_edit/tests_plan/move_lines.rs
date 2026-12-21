@@ -39,6 +39,124 @@ fn moved_text(
 }
 
 #[test]
+fn reflow_overlap_rechecks_the_moved_ligature_and_suffix_in_either_edit_order() {
+    let mut doc = fx::DocBuilder::new();
+    let font = fx::cid_font(&mut doc.b, "ABCDEF+Test", "P\u{fb01}c");
+    doc.page(fx::PageSpec::new(
+        b"BT /F1 12 Tf 72 700 Td <0001> Tj /Span <</ActualText (fi)>> BDC \
+          <0002> Tj EMC <0003> Tj ET",
+        &format!("/Font << /F1 {font} 0 R >>"),
+    ));
+    let c = ctx(doc.build());
+    let m = model(&c, 0);
+    assert!(run_with(&m, "fi").move_only(&m.walk));
+    let mut edits = [
+        moved_text(&m, "P", "PPP", 0., 0.),
+        moved(&m, "fi", 12., 0.),
+        moved(&m, "c", 12., 0.),
+    ];
+    let partial = plan(&c, &m, &edits[..2]);
+    ok_plan(&partial);
+    assert!(!partial.verdicts[0].warnings.is_empty());
+    for _ in 0..2 {
+        let out = plan(&c, &m, &edits);
+        ok_plan(&out);
+        assert!(out.verdicts.iter().all(|v| v.warnings.is_empty()));
+        edits.reverse();
+    }
+}
+
+#[test]
+fn reflow_overlap_keeps_real_collisions_and_uncertain_obstacles() {
+    use crate::pdf_engine::text_edit::reasons::TextWarningCode;
+    for (dx, third, cut) in [
+        (12., 140., false), // The neighbour still overlaps the longer line.
+        (24., 116., false), // A second, unedited neighbour blocks the line.
+        (24., 127., false), // The moved neighbour would hit the next cell.
+        (24., 140., true),  // Source search exhausted its budget.
+    ] {
+        let c = ctx(helvetica_page(
+            format!(
+                "BT /F1 12 Tf 72 700 Td (A) Tj ET BT /F1 12 Tf 98 700 Td (B) Tj ET \
+                     BT /F1 12 Tf {third} 700 Td (C) Tj ET"
+            )
+            .as_bytes(),
+        ));
+        let mut m = model(&c, 0);
+        if cut {
+            m.runs
+                .iter_mut()
+                .find(|r| r.text == "A")
+                .unwrap()
+                .next_obstacle = Some(0.);
+        }
+        let out = plan(
+            &c,
+            &m,
+            &[moved_text(&m, "A", "WWWW", 0., 0.), moved(&m, "B", dx, 0.)],
+        );
+        ok_plan(&out);
+        assert_eq!(out.verdicts[0].warnings, [TextWarningCode::NextTextOverlap]);
+    }
+}
+
+#[test]
+fn text_turns_without_a_move_rotate_both_axes_and_obey_the_clip() {
+    // Non-uniform page scales and text rise require a local Tm different
+    // from a raw 90° rotation. A quote follower must keep its original pen.
+    let c = ctx(helvetica_page(
+        b"q 2 0 0 3 25 30 cm BT /F1 10 Tf 3 Ts 110 140 Td 60 TL (Frame) Tj (Other) ' ET Q",
+    ));
+    let m = model(&c, 0);
+    let source = run_with(&m, "Frame");
+    for turn in [1, 2, 3] {
+        let mut e = moved(&m, "Frame", 0., 0.);
+        e.move_by = None;
+        e.style.turn = Some(turn);
+        let out = plan(&c, &m, &[e]);
+        let run = &ok_plan(&out).runs[0];
+        let [_, _, w, h] = run.new_rect;
+        let (expected_w, expected_h) = if turn == 2 {
+            (source.rect[2], source.rect[3])
+        } else {
+            (source.rect[3], source.rect[2])
+        };
+        assert!(close(w, expected_w, 1e-6) && close(h, expected_h, 1e-6));
+        assert_eq!(run.expected.origin, source.origin);
+        assert_eq!(replacement(&out, 0).matches(" Tm").count(), 2);
+    }
+    let c = ctx(helvetica_page(
+        b"q 70 680 200 50 re W n BT /F1 12 Tf 72 700 Td (Long enough) Tj ET Q",
+    ));
+    let m = model(&c, 0);
+    let mut e = moved(&m, "Long enough", 0., 0.);
+    e.style.turn = Some(1);
+    let out = plan(&c, &m, &[e.clone()]);
+    assert_eq!(
+        super::problem_of(&out),
+        EditProblemCode::TextOutsideVisibleArea
+    );
+    e.style.turn = Some(4);
+    assert!(super::plan_page(&c, &m, &[e]).is_err());
+}
+
+#[test]
+fn quarter_turns_check_cross_axis_growth_of_a_reopened_line() {
+    let c = ctx(helvetica_page(
+        b"q 195 100 20 300 re W n BT /F1 12 Tf 0 -1 1 0 200 350 Tm (Hello) Tj ET Q",
+    ));
+    let m = model(&c, 0);
+    assert_eq!(run_with(&m, "Hello").reason, None);
+    let mut e = moved(&m, "Hello", 0., 0.);
+    e.style = sized(32.);
+    let out = plan(&c, &m, &[e]);
+    assert_eq!(
+        super::problem_of(&out),
+        EditProblemCode::TextOutsideVisibleArea
+    );
+}
+
+#[test]
 fn move_01_move_only_lands_the_line_and_restores_the_matrix() {
     let c = ctx(helvetica_page(b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET"));
     let m = model(&c, 0);

@@ -1,17 +1,18 @@
 /**
- * The real render of a page with its committed text changes (SPEC §D.4, §D.7).
+ * The real render of a page with its committed text, image and artwork changes.
  *
  * Whenever the page's set of changes differs (commit, restore, undo, redo,
  * page change) the page is previewed through `preview_text_edits` — the same
  * plan + qpdf write + checks as Save — unless that exact set is cached (LRU of
- * 8, keyed by `editsSignature`). A generation counter drops answers for a set
+ * 8, keyed by `previewSignature`). A generation counter drops answers for a set
  * that is no longer current. No changes ⇒ no bytes (the original render).
  *
  * `request` runs a preview for a candidate set without touching the shown
  * page (the inline editor's commit); `seed` stores its answer so the page
  * shows it as soon as the commit lands, without a second call.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { NativePaintEdit } from "@/lib/editor/nativePaint";
 import {
   previewSignature,
   toImageEditIn,
@@ -35,10 +36,13 @@ export interface TextPreviewArgs {
   fingerprint: string | null;
   /** 0-based page in the source file. */
   sourcePageIndex: number | null;
+  /** A source page can appear more than once in a multi-file editor. */
+  pageIndex?: number;
   /** The page's committed text changes. */
   objects: SourceTextObject[];
   /** The page's committed image moves. */
   images?: SourceImageObject[];
+  paint?: import("@/lib/editor").SourcePaintObject;
 }
 
 export interface TextPreviewState {
@@ -51,7 +55,8 @@ export interface TextPreviewState {
 }
 
 export interface TextPreviewController extends TextPreviewState {
-  request(edits: TextEditIn[], images?: ImageEditIn[]): Promise<TextPreview>;
+  /** Omission preserves existing images/artwork; pass [] to preview removing their edits. */
+  request(edits: TextEditIn[], images?: ImageEditIn[], artwork?: NativePaintEdit[]): Promise<TextPreview>;
   seed(signature: string, preview: TextPreview): void;
 }
 
@@ -110,28 +115,31 @@ export function useTextPreview({
   path,
   fingerprint,
   sourcePageIndex,
+  pageIndex,
   objects,
   images = [],
+  paint,
 }: TextPreviewArgs): TextPreviewController {
   const cache = useRef(new Map<string, Entry>());
   const generation = useRef(0);
-  const objectsRef = useRef(objects);
-  objectsRef.current = objects;
-  const imagesRef = useRef(images);
-  imagesRef.current = images;
   const [snap, setSnap] = useState<Snapshot>(IDLE);
 
-  const base = path && fingerprint && sourcePageIndex !== null ? `${path}\u0000${fingerprint}\u0000${sourcePageIndex}` : null;
-  /** Editor page the changes belong to: a source page listed twice never shows the other copy's bytes. */
-  const owner = objects[0]?.pageIndex ?? images[0]?.pageIndex ?? -1;
-  const signature = previewSignature(objects, images);
-  const key = base && (objects.length > 0 || images.length > 0) ? `${base}\u0000${signature}` : null;
-  const baseRef = useRef(base);
-  baseRef.current = base;
-  const keyRef = useRef(key);
-  keyRef.current = key;
-  const ownerRef = useRef(owner);
-  ownerRef.current = owner;
+  const owner = pageIndex ?? objects[0]?.pageIndex ?? images[0]?.pageIndex ?? paint?.pageIndex ?? sourcePageIndex ?? -1;
+  const base = path && fingerprint && sourcePageIndex !== null ?
+    `${path}\u0000${fingerprint}\u0000${sourcePageIndex}\u0000${owner}` : null;
+  const signature = previewSignature(objects, images, paint?.artwork);
+  const key = base && (objects.length || images.length || paint?.artwork.length) ? `${base}\u0000${signature}` : null;
+  // Bind the exact IPC inputs to their signature. Fresh arrays from moving
+  // overlay shapes do not start a new request; undo/redo A → B → A does
+  // invalidate old candidates and seed callbacks, even on the same page.
+  const scope = useMemo(() => ({
+    base, key, owner, edits: objects.map(toTextEditIn), images: images.map(toImageEditIn), artwork: paint?.artwork,
+  }), [base, key, owner]);
+  const active = useRef<typeof scope | null>(null);
+  useLayoutEffect(() => {
+    active.current = scope;
+    return () => { active.current = null; };
+  }, [scope]);
 
   useEffect(() => {
     const gen = ++generation.current;
@@ -157,11 +165,12 @@ export function useTextPreview({
       path,
       fingerprint,
       sourcePageIndex,
-      objectsRef.current.map(toTextEditIn),
-      imagesRef.current.map(toImageEditIn),
+      scope.edits,
+      scope.images,
+      ...(scope.artwork?.length ? [scope.artwork] as const : []),
     ).then(
       (preview) => {
-        if (gen !== generation.current) return;
+        if (gen !== generation.current || active.current !== scope) return;
         if (!isPreview(preview)) {
           setSnap({ base, owner, key, status: "error", entry: null, shown: null, error: unexpectedAnswer() });
           return;
@@ -171,39 +180,51 @@ export function useTextPreview({
         setSnap({ base, owner, key, status: statusOf(entry), entry, shown: entry.bytes, error: null });
       },
       (e: unknown) => {
-        if (gen !== generation.current) return;
+        if (gen !== generation.current || active.current !== scope) return;
         setSnap({ base, owner, key, status: "error", entry: null, shown: null, error: toAppError(e) });
       },
     );
-  }, [key, base, owner, path, fingerprint, sourcePageIndex]);
+  }, [key, base, owner, path, fingerprint, sourcePageIndex, scope]);
 
   const request = useCallback(
-    (edits: TextEditIn[], nextImages?: ImageEditIn[]): Promise<TextPreview> => {
+    async (edits: TextEditIn[], nextImages?: ImageEditIn[], nextArtwork?: NativePaintEdit[]): Promise<TextPreview> => {
       if (!path || !fingerprint || sourcePageIndex === null) {
-        return Promise.reject({ ...toAppError(null), details: "Edit source is not open" });
+        throw { ...toAppError(null), details: "Edit source is not open" };
       }
-      const imageEdits = nextImages ?? imagesRef.current.map(toImageEditIn);
-      return previewTextEdits(path, fingerprint, sourcePageIndex, edits, imageEdits).then((preview) => {
+      const ensureCurrent = () => {
+        if (active.current !== scope) throw new Error("The page changed. Please try again.");
+      };
+      ensureCurrent();
+      const artwork = nextArtwork ?? scope.artwork;
+      try {
+        const preview = await previewTextEdits(path, fingerprint, sourcePageIndex, edits, nextImages ?? scope.images,
+          ...(artwork?.length ? [artwork] as const : []));
         if (!isPreview(preview)) throw unexpectedAnswer();
         return preview;
-      });
+      } finally {
+        // Don't deliver an error for a file that is no longer open, either.
+        ensureCurrent();
+      }
     },
-    [path, fingerprint, sourcePageIndex],
+    [path, fingerprint, sourcePageIndex, scope],
   );
 
   const seed = useCallback((sig: string, preview: TextPreview) => {
-    const pageBase = baseRef.current;
-    if (!pageBase || !isPreview(preview)) return;
-    const seededKey = `${pageBase}\u0000${sig}`;
+    if (active.current !== scope || !scope.base || !isPreview(preview)) return;
+    const seededKey = `${scope.base}\u0000${sig}`;
     const entry = toEntry(preview);
     putEntry(cache.current, seededKey, entry);
-    if (seededKey === keyRef.current) {
+    if (seededKey === scope.key) {
       generation.current += 1;
-      setSnap({ base: pageBase, owner: ownerRef.current, key: seededKey, status: statusOf(entry), entry, shown: entry.bytes, error: null });
+      setSnap({ base: scope.base, owner: scope.owner, key: seededKey, status: statusOf(entry), entry, shown: entry.bytes, error: null });
     }
-  }, []);
+  }, [scope]);
 
   if (!key || snap.key !== key) {
+    // A verified drop seeds the next document revision before dispatching
+    // it. Don't request a paint of the old page while the effect catches up.
+    const seeded = key && cache.current.get(key);
+    if (seeded) return { bytes: seeded.bytes, status: statusOf(seeded), result: seeded.preview, error: null, request, seed };
     return { bytes: key && snap.base === base && snap.owner === owner ? snap.shown : null, status: key ? "pending" : "idle", result: null, error: null, request, seed };
   }
   return { bytes: snap.shown, status: snap.status, result: snap.entry?.preview ?? null, error: snap.error, request, seed };

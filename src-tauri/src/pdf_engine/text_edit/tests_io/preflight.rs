@@ -621,4 +621,22 @@ fn guard02c_header_finder_matches_a_naive_probe() {
         );
     }
     assert!(headers > 10_000, "GUARD-02c exercised {headers} headers");
+
+    // Longer gaps exercise the binary-data fast path. Compare against the
+    // grammar, not a hard-coded number of headers: a marker inside a comment
+    // can also be the end of a different header probed inside that comment.
+    for len in [0, 1, 255, 256, 257, 1024, 8192] {
+        for newline in [&b"\r"[..], b"\n", b"\r\n"] {
+            let mut bytes = b"objobj 7 0 obj\nstream\n".to_vec();
+            bytes.extend((0..len).map(|_| next(256) as u8));
+            bytes.extend_from_slice(newline);
+            bytes.extend_from_slice(b"X72% not 20 0obj");
+            bytes.extend(std::iter::repeat_n(b'7', len));
+            bytes.extend_from_slice(newline);
+            bytes.extend_from_slice(b"%another comment\r\n4% second gap");
+            bytes.extend(std::iter::repeat_n(b' ', len));
+            bytes.extend_from_slice(b"\nobj 109 0 obj endobj 2 0obj");
+            assert_eq!(Headers::new(&bytes).collect::<Vec<_>>(), naive(&bytes), "gap {len}");
+        }
+    }
 }

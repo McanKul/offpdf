@@ -19,12 +19,15 @@
 //! stay small.
 
 use crate::pdf_engine::text_edit::lexer;
+use memchr::{memmem, memrchr2_iter};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// Iterator over `(first number run, offset after obj)` of every header candidate in a buffer.
 pub(crate) struct Headers<'a> {
     b: &'a [u8],
+    markers: memmem::FindIter<'a, 'static>,
+    until: usize,
     next: usize,
     runs: BTreeMap<usize, usize>,
     gens: BTreeMap<usize, Option<usize>>,
@@ -34,10 +37,35 @@ impl<'a> Headers<'a> {
     pub(crate) fn new(b: &'a [u8]) -> Self {
         Headers {
             b,
+            markers: memmem::find_iter(b, b"obj"),
+            until: 0,
             next: 0,
             runs: BTreeMap::new(),
             gens: BTreeMap::new(),
         }
+    }
+
+    /// A header needs a literal `obj`. In long stretches before the next one
+    /// (typically compressed images), skip only past a *proven* grammar break:
+    /// CR/LF ends any comment, and a following non-digit, non-space, non-%
+    /// cannot be part of either number or either gap. No header starting before
+    /// that byte can reach this or any later marker. Without such a break we
+    /// keep every candidate, including numbers hidden inside streams/comments.
+    fn next_window(&mut self) -> Option<()> {
+        self.until = self.markers.next()?;
+        let gap = self.b.get(self.next..self.until)?;
+        if gap.len() > 256 {
+            for eol in memrchr2_iter(b'\r', b'\n', gap).take(8) {
+                if gap
+                    .get(eol + 1)
+                    .is_some_and(|&c| !c.is_ascii_digit() && !lexer::is_whitespace(c) && c != b'%')
+                {
+                    self.next += eol + 2;
+                    break;
+                }
+            }
+        }
+        Some(())
     }
 
     /// Drops memo entries no probe starting at `from` or later can reach.
@@ -135,11 +163,20 @@ impl Iterator for Headers<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            let rel = self
+            if self.next >= self.until {
+                self.next_window()?;
+            }
+            // Only the start of the run is limited to this window. The probe
+            // can cross any number of markers inside a comment.
+            let Some(rel) = self
                 .b
-                .get(self.next..)?
+                .get(self.next..self.until)?
                 .iter()
-                .position(u8::is_ascii_digit)?;
+                .position(u8::is_ascii_digit)
+            else {
+                self.next = self.until + 3;
+                continue;
+            };
             let start = self.next + rel;
             let end = digits_end(self.b, start);
             self.next = end;

@@ -9,8 +9,8 @@ invent a second coordinate system.
 - A **typed, JSON-serializable** description of draft objects on PDF pages.
 - Pure **viewport ↔ PDF** coordinate transforms.
 - An **undo/redo** reducer for editor sessions.
-- Kinds: `text`, `image` (filesystem path), `line`, `ink`, and closed vector
-  shapes such as rectangles, ellipses, arrows, and polygons.
+- Kinds include `text`, `image` (filesystem path), `line`, `ink`, `vector`
+  and shapes such as rectangles, ellipses, arrows and polygons.
 - `sourceText`: a change to a line of existing text (Edit text). It is not an
   overlay; see [Source text edits](#source-text-edits-kind-sourcetext).
 - `sourceImage`: a move of an image already painted by a page (Edit PDF). It is
@@ -142,11 +142,16 @@ Rules:
 - **Locked.** Like `sourceText`, it is never selected as an overlay object,
   copied, pasted, nudged or resized; moving happens only through the source
   image layer.
+- **Transparency.** For an 8-bit RGB or grayscale image the walker can prove
+  an attached grayscale soft mask or one-bit explicit mask with matching
+  dimensions. Raw or Flate data must fit the plane exactly. Repeated uses
+  share the validation result, never the movement. The original image and
+  mask stay together; the operation moves one invocation, not its pixels.
 - **Refusals.** Inline images, images inside a Form XObject, complex clips,
-  masked images, non-axis-aligned (transformed) images, shared content streams
-  and a destination outside the visible page (CropBox and `/Rotate` included)
-  are refused with a reason and never become objects. A shared XObject is
-  allowed, because only this occurrence's content stream changes.
+  unsupported transforms, unproven masks, shared content streams and a
+  destination outside the visible page (CropBox and `/Rotate` included)
+  remain guarded. A shared XObject is allowed, because only this occurrence's
+  content stream changes.
 - **Save.** The fingerprint is rechecked, the page is planned again and the new
   occurrence is verified like a text edit; the original file is never modified.
 
@@ -370,6 +375,128 @@ unless a movable object is selected on the visible page.
   unchanged. The selection itself is unchanged.
 - One command is one `ALIGN` action: one undo step, one redo step. A command
   that changes nothing creates no history entry.
+
+## Layer controls in Select
+
+- Paragraph mode infers a movement unit from neighbouring text advances,
+  aligned continuations and hanging list markers. A change of text object
+  inside a word need not split a drag. Never cross a cell or a new list
+  item. The unit is not a saved group: Lines mode exposes the original
+  fragments, and double-click edits only the supported text at that point.
+  A failed member stops the entire move; never drop a fragment to make it fit.
+- A verified matching reading label can allow a ligature to move without
+  allowing a rewrite. Keep the original glyphs and marked content intact.
+  Do not infer editing, style or wrapping permission from `moveOnly`.
+- Thin filled rules are artwork, not text. Offer direct picks on a clear
+  page; keep large path bounds and backgrounds out of the text hit area.
+  Use Artwork to reach the rule under an added object.
+- Keep editor locks and temporary visibility **out of EditDocument**. They
+  never dirty the file, enter undo history, or change a saved PDF. Resolve
+  them by source fingerprint, page and stable run/occurrence/object IDs.
+  A group acts as one target; a locked line cannot be merged into an
+  unlocked paragraph. User locks are not the source objects' structural
+  `locked` field. The text tool, keyboard and restored selections respect them.
+- Hiding is a view aid, **not redaction**. Never hide redaction marks. To
+  hide supported native content, request a separate verified page preview
+  with temporary omissions; never seed the real preview cache with it.
+  A rejected preview shows all content and reports the failure. Leaving
+  Select or the page restores visibility. Save first reveals hidden content
+  for review and requires a second click.
+- **Layers** lists the frontmost item first. Drag a handle, use ↑/↓ or
+  Home/End, or use the four order buttons. The selected unit moves in
+  one history entry; locked units, invalid crossings and no-ops never do.
+  Links, markup and redactions are not ordinary paint operations.
+- Added objects normally paint above the page. A `layerSlot` instead binds
+  the object to the source fingerprint, original page and number of native
+  items below it. Only export contains the synthetic `layerOrder` record:
+  slots parallel this page's painted overlays in array order, not annotations
+  or native edits. Zero is the back; 0xffffffff is the ordinary foreground.
+  Without addressable paint, the page itself is a single fixed boundary.
+- Preview the proposed placement through `preview_layer_order` before
+  committing. Save verifies the ordinary overlay first, then relocates whole
+  drawing units at verified boundaries. Reject unsafe positions rather
+  than silently moving the layer to the front. The rendered proof owns
+  interleaved pixels; SVG still owns selection, handles and hit testing.
+
+## PDF artwork (original shapes, images and text)
+
+In Select, choose a **PDF** row in **Layers**. The inspector lists
+each independent paint sequence front first. Select a path, rectangle or
+line to move it, resize its bounds, or change an existing fill or stroke.
+Use Ctrl/Command-click to cycle overlapping bounds. Stack handles and
+Home/End operate inside one sequence. Bring a photo in front of a caption
+or send it behind other photos, even on pages without vector paths.
+Shapes can cross both photos and text. Moving a single object leaves the
+others in relative order; text blocks can never pass one another.
+A clip, an unscoped graphics-state change or a stream boundary ends
+the sequence. Drawing order is **not** the reading order or the visibility
+setting of a PDF optional-content group.
+
+- Inspection and planning both resolve locators from the same immutable
+  source. A `sourcePaint` record is one page's sparse set of geometry,
+  colour and rank changes. Never send arbitrary PDF instructions from the
+  UI. It is not an added object, and its enclosing rect is not a hit box.
+- Preview and Save use the same Rust planner. All ranks in a sequence
+  (including unchanged positions) must form a permutation. Text ranks
+  must be strictly increasing in source order. First rewrite the vector
+  gaps and apply the individual text and image edits. Then exchange
+  complete edited blocks within the same content stream, preserving gaps
+  and separating adjacent tokens when needed. Verify the actual output:
+  translate operator spans for comparison, never reorder text records.
+  Check the rewritten program, text, image identities and pixels outside
+  the old and new painted bounds. Do not add history on refusal.
+- Shared streams, unproven graphics states, clipping or masking dependencies,
+  complex content over the scan budget and shapes inside unsupported forms
+  are not free-standing artwork. A scan is not converted to paths.
+- Text, photo and vector changes on the same page share a source snapshot.
+  Preview and Save plan the full page together, reject overlapping rewrites
+  and verify each type of change. Undo or restoring one type preserves the
+  others. Anchor boxes follow their source run IDs or image occurrence,
+  never a rectangle match. Removed or ambiguous anchors cannot be restacked.
+- A drawing-order row and an editable source block have different identities.
+  Bind by the complete set of run or occurrence IDs. If a run spans text
+  objects, do not expose a partial member list. A manual group, partial
+  paragraph or non-editable member must not enable direct movement.
+  Translate the current ink rectangle; retain paragraph frame widths,
+  line offsets and image effects. Only a single source block can open
+  its own editor. A geometry edit goes through the verified source batch,
+  never into the drawing-order payload.
+- During a drag the on-screen crop is transient. The native preview
+  replaces it only once those bytes are painted. Drop reuses the proof
+  only for a matching page signature; cancelling must not add history.
+- Redaction conflicts, duplicate source pages and stale fingerprints are
+  rejected. Added artwork remains above the source, not interleaved with
+  the native sequence.
+
+### Editing and copying original paths
+
+An original outline stores changed coordinates in `NativePaintEdit.path`
+relative to its source box. The node editor reverses the display transform
+before changing a point. The planner resolves the original CTM again, maps
+the coordinates back into its local axes and replaces construction operators
+only. Stroke settings and the final paint operator still come from the source.
+Splitting a cubic uses de Casteljau subdivision. Closed paths keep their
+coincident first and last anchors together.
+
+An axial or radial shading has no editable path. Its movable unit is the
+isolated clip, optional private mask and shading invocation. Transform the
+entire unit before its first local setup operator; do not update a shared
+shading definition or move only the clip. Preview and Save check the same
+shading and mask references.
+
+Moving an original path updates `sourcePaint`. Copying it creates a separate
+`vector` layer with no source locator. Each command starts with a number:
+move (0), line (1), cubic (2) or close (3). The remaining coordinate pairs
+are normalized relative to the top left of the displayed box. The clipboard
+never carries PDF operators or SVG markup. Keep all subpaths in one layer
+so that holes, winding rules and dashed strokes survive a round trip.
+
+The pen width, dash lengths and phase are in page units, not fractions of
+the box. Scale them once when converting between page units. A transformed
+pen that cannot be represented by one width prevents copying the selection.
+Reject an entire paste before adding history if it would exceed 2,048
+commands per path or 32,768 across added paths in the document. The Rust
+exporter checks these limits independently.
 
 ## How export consumes this
 

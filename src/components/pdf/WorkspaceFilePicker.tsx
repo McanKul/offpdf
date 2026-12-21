@@ -70,7 +70,10 @@ function FileChip({
 export function WorkspaceFilePicker({
   selectable = true,
   onBeforeRemove,
+  dropOnly = false,
 }: {
+  /** Keep native drag-and-drop available while a tool owns the full viewport. */
+  dropOnly?: boolean;
   selectable?: boolean;
   /** Return false to keep the file. May be async (e.g. confirm discard). */
   onBeforeRemove?: (index: number) => boolean | Promise<boolean>;
@@ -104,6 +107,8 @@ export function WorkspaceFilePicker({
       });
     }
   };
+
+  if (dropOnly) return <div hidden><Dropzone multiple onFiles={add} compact /></div>;
 
   if (files.length === 0) {
     return (

@@ -31,6 +31,7 @@ export type {
   RedactObject,
   SourceTextObject,
   SourceImageObject,
+  SourcePaintObject,
   TextAlign,
   EditObject,
   EditDocument,

@@ -27,6 +27,11 @@ export interface PageLayout {
   cssWidth: number;
   cssHeight: number;
   geometry: PageGeometry;
+  /** Identity of the PDF bytes actually painted, not an in-flight render. */
+  painted?: Uint8Array;
+  /** Expected visible bytes. null while the final projection is not ready;
+   * undefined on surfaces without an asynchronous drop handoff. */
+  target?: Uint8Array | null;
 }
 
 export function PageSurface({
@@ -65,12 +70,12 @@ export function PageSurface({
   const onFailRef = useRef(onFail);
   onFailRef.current = onFail;
   const paintGen = useRef(0);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState<Uint8Array | null>(null);
 
   // Load single-page document once per bytes change.
   useEffect(() => {
     let cancelled = false;
-    setReady(false);
+    setReady(null);
     geometryRef.current = null;
 
     // Copy: pdf.js transfers/detaches the ArrayBuffer to the worker.
@@ -92,6 +97,7 @@ export function PageSurface({
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const page = await (doc as any).getPage(1);
+          if (cancelled) return;
           const rotate = normalizePageRotation(page.rotate ?? 0) as PageRotation;
           // pdf.js `view` is already Crop ∩ Media. TrimBox is not on the proxy;
           // export align is computed in Rust to match qpdf.
@@ -109,8 +115,9 @@ export function PageSurface({
             return;
           }
           geometryRef.current = { box, userUnit, rotate, pageIndex };
-          setReady(true);
+          setReady(bytes);
         } catch (e) {
+          if (cancelled) return;
           const msg = e instanceof Error ? e.message : "Could not open the page.";
           onFailRef.current(msg);
         }
@@ -148,7 +155,7 @@ export function PageSurface({
   // Paint whenever zoom / fitWidth / ready changes. Uses a generation counter so
   // a cancelled render never leaves the canvas blank without a follow-up paint.
   useEffect(() => {
-    if (!ready) return;
+    if (ready !== bytes) return;
     const doc = docRef.current;
     const canvas = localCanvas.current;
     const geometry = geometryRef.current;
@@ -212,6 +219,7 @@ export function PageSurface({
           cssWidth,
           cssHeight,
           geometry: { ...geometry, pageIndex },
+          painted: bytes,
         });
       } catch (e) {
         const name =
@@ -234,7 +242,7 @@ export function PageSurface({
         /* ignore */
       }
     };
-  }, [ready, zoom, fitWidth, pageIndex]);
+  }, [ready, bytes, zoom, fitWidth, pageIndex]);
 
   return <canvas ref={setCanvas} className="pdf-editor__canvas" />;
 }
