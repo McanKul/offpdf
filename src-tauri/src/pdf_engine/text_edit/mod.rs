@@ -72,6 +72,7 @@ pub(crate) mod cache;
 pub(crate) mod copy_picture;
 pub(crate) mod dto;
 pub(crate) mod export;
+pub(crate) mod paragraphs;
 pub(crate) mod service;
 
 // Tests and test helpers

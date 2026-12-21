@@ -55,6 +55,15 @@ fn reasons_json_matches_enums() {
         warnings,
         "reasons_json_matches_enums: warning"
     );
+    let paragraphs: Vec<String> = ParagraphReason::ALL
+        .iter()
+        .map(|r| serde_json::to_value(r).unwrap().as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        list(&v, "paragraph"),
+        paragraphs,
+        "reasons_json_matches_enums: paragraph"
+    );
     // serde spelling equals as_str for every enum value
     let all: Vec<TextReason> = TextReason::RUN_PRIORITY
         .iter()

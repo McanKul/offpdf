@@ -31,6 +31,7 @@ interface ReasonsJson {
   problem: string[];
   save: string[];
   warning: string[];
+  paragraph: string[];
 }
 
 const reasons: ReasonsJson = JSON.parse(

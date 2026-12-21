@@ -15,6 +15,7 @@ const SLOWER_FACTOR: f64 = 1.5;
 const FLOOR_OPEN_MS: f64 = 10.0;
 const FLOOR_CHECK_MS: f64 = 25.0;
 const FLOOR_INSPECT_MS: f64 = 10.0;
+const FLOOR_GROUP_MS: f64 = 10.0;
 const FLOOR_PREVIEW_MS: f64 = 50.0;
 const FLOOR_SAVE_MS: f64 = 50.0;
 const FLOOR_RSS_MIB: f64 = 5.0;
@@ -114,6 +115,7 @@ pub(crate) fn slower(baseline: &[Timing], current: &[Timing]) -> Vec<String> {
             ("open", base.open_ms, now.open_ms, FLOOR_OPEN_MS),
             ("qpdf check", base.check_ms, now.check_ms, FLOOR_CHECK_MS),
             ("inspect", base.inspect_ms, now.inspect_ms, FLOOR_INSPECT_MS),
+            ("paragraph grouping", base.group_ms, now.group_ms, FLOOR_GROUP_MS),
             ("preview", base.preview_ms, now.preview_ms, FLOOR_PREVIEW_MS),
             ("save", base.save_ms, now.save_ms, FLOOR_SAVE_MS),
         ];

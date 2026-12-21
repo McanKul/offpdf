@@ -7,6 +7,7 @@ All notable project changes should be documented here.
 ### Added
 
 - `npm run report:editability` measures what the source editor can change in a synthetic corpus of fixture, producer-style, encrypted and damaged PDFs, with refusal reasons, operation outcomes, timings and peak memory per document. CI compares the outcomes with `fixtures/editability/baseline.json` (#166). See [fixtures/editability/README.md](fixtures/editability/README.md).
+- Inspecting a page now also returns its paragraph candidates: groups of existing lines with their bounds, a confidence, what can be offered for them (edit, move or inspect) and a reason code when that is limited. Detection runs in Rust, is read-only and deterministic, and is checked against the labelled paragraph fixtures. Text that does not run left to right on the displayed page, or a line that could continue two paragraphs, is never offered as one editable paragraph (#169). See [docs/EDIT_TEXT.md](docs/EDIT_TEXT.md#paragraph-candidates).
 
 ## 0.6.0 - 2026-12-21
 

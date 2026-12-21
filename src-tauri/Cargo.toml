@@ -29,6 +29,8 @@ fs2 = "0.4"
 lopdf = "0.34"
 # Fast, allocation-free byte searches during PDF preflight (already in the lockfile).
 memchr = "2"
+# Unicode classes for paragraph list markers and figures (already in the tree through tauri).
+regex = "1"
 # Bounded Flate decoding and collision-resistant source identity for Edit text.
 flate2 = "1"
 sha2 = "0.10"

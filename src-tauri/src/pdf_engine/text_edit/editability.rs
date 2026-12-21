@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 const BASELINE: &str = "fixtures/editability/baseline.json";
 const REPORT_TEST: &str = "pdf_engine::text_edit::editability::report";
 const CHILD_PREFIX: &str = "editability:";
@@ -126,6 +126,22 @@ impl Operation {
     }
 }
 
+/// Paragraph candidates (#169) on the inspected pages.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ParagraphTally {
+    /// One per group of visible lines, single lines included.
+    pub candidates: u32,
+    /// Candidates of two or more lines.
+    pub multi_line: u32,
+    /// Multi-line candidates offered as one editable object (`edit`, high confidence).
+    pub editable_multi_line: u32,
+    /// Visual units: a list item with its marker, a line set in several fonts.
+    pub units: u32,
+    /// Low-confidence candidates by reason.
+    pub low: BTreeMap<String, u32>,
+}
+
 /// The deterministic part of one document's measurement: what the baseline pins.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -137,6 +153,7 @@ pub(crate) struct DocReport {
     pub pages: u32,
     pub page_refusals: BTreeMap<String, u32>,
     pub text_lines: Tally,
+    pub paragraphs: ParagraphTally,
     pub images: Tally,
     pub text_edit: Operation,
     pub image_move: Operation,
@@ -152,6 +169,7 @@ impl DocReport {
             pages: 0,
             page_refusals: BTreeMap::new(),
             text_lines: Tally::default(),
+            paragraphs: ParagraphTally::default(),
             images: Tally::default(),
             text_edit: Operation::not_run("the file did not open"),
             image_move: Operation::not_run("the file did not open"),
@@ -170,6 +188,8 @@ pub(crate) struct Timing {
     pub check_ms: f64,
     /// All pages.
     pub inspect_ms: f64,
+    /// Paragraph detection on every inspected page, timed again on its own (inspect includes it).
+    pub group_ms: f64,
     /// The text-edit and image-move previews together.
     pub preview_ms: f64,
     /// Both saves together.
@@ -190,6 +210,7 @@ impl Timing {
             open_ms: 0.0,
             check_ms: 0.0,
             inspect_ms: 0.0,
+            group_ms: 0.0,
             preview_ms: 0.0,
             save_ms: 0.0,
             peak_rss_mib: None,
@@ -201,6 +222,7 @@ impl Timing {
         self.open_ms = r(self.open_ms);
         self.check_ms = r(self.check_ms);
         self.inspect_ms = r(self.inspect_ms);
+        self.group_ms = r(self.group_ms);
         self.preview_ms = r(self.preview_ms);
         self.save_ms = r(self.save_ms);
         self.peak_rss_mib = self.peak_rss_mib.map(r);

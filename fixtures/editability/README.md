@@ -61,6 +61,7 @@ Each entry in `documents` has:
 | `open` | `ok`, or the code that refused the file (`ENCRYPTED`, `INVALID_PDF`, …; `CHILD_FAILED` when the measurement itself crashed) |
 | `pages`, `pageRefusals` | page count, and page-level codes (`GEOMETRY`, …) |
 | `textLines` | `total`, `changeable` (editable), `refused` counts by [reason code](../../docs/EDIT_TEXT.md#6-reason-codes) for every line that cannot change, and `moveOnly`: how many of the refused lines can still move. `total` is `changeable` plus all `refused` counts. |
+| `paragraphs` | [paragraph candidates](../../docs/EDIT_TEXT.md#paragraph-candidates): `candidates` (one per group of visible lines), `multiLine` (two or more lines), `editableMultiLine` (offered as one editable object), `units` (list items and lines set in several fonts), and `low`: low-confidence candidates by code |
 | `images` | the same for image occurrences; `changeable` means movable |
 | `textEdit` | the first editable line, shortened by its last visible character |
 | `imageMove` | the first movable image, moved 10 pt right and up, or 10 pt left and down when the first move would leave the page |
@@ -79,6 +80,8 @@ Each operation records `preview`, `save` and `check` as `ok`, `refused` (with a
 - `checkMs`: the full `qpdf --check` that opening starts in the background.
   The first preview would otherwise wait for it.
 - `inspectMs`: all pages
+- `groupMs`: paragraph detection on all pages, timed again on its own
+  (`inspectMs` includes it)
 - `previewMs` and `saveMs`: both operations together
 - `peakRssMiB`: the peak memory of the child process that measured the
   document. It includes generating the fixture and excludes the qpdf and
@@ -94,7 +97,7 @@ timings only when the build type, CPU and architecture match the baseline's
 
 | Measurement | Floor |
 | --- | --- |
-| open and inspect | 10 ms |
+| open, inspect and paragraph grouping | 10 ms |
 | qpdf check | 25 ms |
 | preview and save | 50 ms |
 | memory | 5 MiB |
