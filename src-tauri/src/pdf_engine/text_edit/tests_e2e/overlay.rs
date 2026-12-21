@@ -1,5 +1,5 @@
 //! E2E-10a…f and E2E-11: text changes saved together with objects that make the pipeline run
-//! `qpdf --overlay` (every page becomes qpdf's wrapper Form, D29) and with redaction. Phase B and
+//! `qpdf --overlay` (painted pages become qpdf's wrapper Forms, D29) and with redaction. Phase B and
 //! #34 must pass in every variant; E2E-10c needs #34's `alt_content_digest` (VO-01).
 
 use super::save::pages_doc;
@@ -87,11 +87,20 @@ fn e2e_10c_split_page_without_trailing_newlines_and_a_stamp() {
         t.edit(&src, 0, 0, "Split zero", "Split 0"),
         stamp(0, "Stamp"),
     ];
+    let sparse = t
+        .save(&[(&src, "1-z")], objects.clone())
+        .expect("sparse stamp");
+    t.assert_saved(&sparse.path, &[(&src, 0, 0, "Split zero", "Split 0")]);
+    assert_eq!(page_parts(&src, 1), page_parts(&sparse.path, 1));
+    // Also exercise qpdf's join rule on the second page: only an overlay
+    // is added, so its underlying, unedited split stream must match exactly.
+    let mut objects = objects;
+    objects.push(stamp(1, "Seen"));
     let saved = t
         .save(&[(&src, "1-z")], objects)
         .expect("E2E-10c save (needs alt_content_digest)");
     t.assert_saved(&saved.path, &[(&src, 0, 0, "Split zero", "Split 0")]);
-    // The unedited split page sits in qpdf's wrapper as its parts joined with a "\n" — not
+    // The unedited source is now joined by qpdf with a "\n" — not
     // lopdf's plain concatenation, which is what #34 expected before the fix.
     let parts = page_parts(&src, 1);
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
@@ -175,6 +184,55 @@ fn highlight(page: u32) -> Value {
         "rect": { "x": 70.0, "y": 695.0, "w": 100.0, "h": 16.0 },
         "author": "", "color": "#ffff00", "comment": null, "quads": [],
     })
+}
+
+#[test]
+fn adding_only_a_highlight_preserves_all_native_page_streams() {
+    let Some(t) = E2e::new("highlight_without_wrappers") else {
+        return;
+    };
+    let src = t.file("native.pdf", &pages_doc(&["One", "Two", "Three"]));
+    let observed = std::cell::Cell::new(false);
+    let check = |args: &[String]| {
+        if args.iter().any(|arg| arg == "--overlay") {
+            observed.set(true);
+        }
+    };
+    let saved = t
+        .save_with(
+            &[(&src, "1-z")],
+            vec![highlight(1)],
+            SaveOpts {
+                on_run: Some(&check),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!observed.get());
+    t.assert_checks_clean(&saved.path);
+    for (i, name) in ["One", "Two", "Three"].iter().enumerate() {
+        assert_eq!(
+            page_parts(&src, i as u32),
+            page_parts(&saved.path, i as u32)
+        );
+        assert!(t.run(&saved.path, i as u32, name).1.editable);
+    }
+    let doc = lopdf::Document::load(&saved.path).unwrap();
+    for (number, id) in doc.get_pages() {
+        let highlights = doc
+            .get_page_annotations(id)
+            .unwrap()
+            .iter()
+            .filter(|annotation| {
+                annotation
+                    .get(b"Subtype")
+                    .and_then(lopdf::Object::as_name)
+                    .ok()
+                    == Some(b"Highlight")
+            })
+            .count();
+        assert_eq!(highlights, usize::from(number == 2), "page {number}");
+    }
 }
 
 /// The existing pipeline refuses to flatten markup while the file keeps an AcroForm

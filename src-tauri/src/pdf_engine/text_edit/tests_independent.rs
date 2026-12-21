@@ -185,6 +185,40 @@ fn ind_03_old_text_left_extractable_through_actualtext() {
 }
 
 #[test]
+fn angled_text_still_requires_old_words_gone_and_neighbours_in_place() {
+    let pdf = helvetica_page(
+        b"BT /F1 16 Tf .965926 .258819 -.258819 .965926 280 400 Tm (Blue sky) Tj ET \
+          BT /F1 12 Tf 70 404 Td (Tail) Tj ET",
+    );
+    let Some(h) = Honest::new("angled_text_words", pdf, 0, &[ed("Blue sky", "Night sky")]) else {
+        return;
+    };
+    let honest = String::from_utf8_lossy(&h.plan.expected_parts[0]);
+    for (name, bad, detail) in [
+        (
+            "extra",
+            format!("{honest} BT /F1 12 Tf 450 404 Td (Blue sky) Tj ET"),
+            "still extracted",
+        ),
+        (
+            "moved",
+            honest.replace("70 404 Td", "72 404 Td"),
+            // As in IND-09, an uncovered follower's changed pixels are
+            // reported before the missing word at its original position.
+            "check=render",
+        ),
+    ] {
+        let out = h.path(&format!("{name}.pdf"));
+        fakes::replace_streams(h.qpdf(), &h.source, &out, &[(h.part_id(0), bad.into_bytes())])
+            .unwrap();
+        // Isolate the independent engine: even if the re-walk shared the
+        // writer's error, Poppler alone must reject both kinds of damage.
+        let r = skipping(&["A2", "A3", "A4"], || h.phase_a(&out));
+        fails_at(r, "EDIT_VERIFY_FAILED", "A5", detail, name);
+    }
+}
+
+#[test]
 fn ind_04_colour_leak_onto_a_path_fails_the_pixels() {
     let pdf = helvetica_page(b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET 300 300 80 80 re f");
     let edits = [Ed {

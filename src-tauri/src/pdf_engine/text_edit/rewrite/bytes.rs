@@ -15,6 +15,7 @@ use crate::pdf_engine::text_edit::encode::{
     check_replacement_grammar, fmt_num, fmt_precise, hex_codes, needs_leading_space,
 };
 use crate::pdf_engine::text_edit::fonts::Code;
+use crate::pdf_engine::text_edit::geometry::{apply_linear, display_rotation};
 use crate::pdf_engine::text_edit::lexer::{is_delimiter, is_whitespace};
 use crate::pdf_engine::text_edit::reasons::{EditProblem, EditProblemCode as P, TextReason};
 use crate::pdf_engine::text_edit::runs::{PageModel, TextRun};
@@ -144,9 +145,11 @@ fn primary_bytes(
     line_before: Option<[f64; 2]>,
     target: &StyleTarget,
     laid: &Laid,
+    continuation: bool,
 ) -> Result<(String, usize), EditProblem> {
     let internal = |what: &str| problem(P::EditVerifyFailed, what.to_string());
-    let mut tokens = op_prefix(content, primary);
+    // A quote operator's T*, Tw and Tc belong to the original show only.
+    let mut tokens = if continuation { Vec::new() } else { op_prefix(content, primary) };
     let fmt = fmt_num;
     if target.tc_changed {
         tokens.push(format!("{} Tc", fmt(target.tc)?));
@@ -159,25 +162,24 @@ fn primary_bytes(
             fmt(rgb[2])?
         ));
     }
-    let moved = laid.move_user != (0.0, 0.0);
+    // Even if a drag cancels this row's displacement, the preceding row's
+    // restored pen is at the *end* of the source show. Start from its origin.
+    let moved = continuation || target.turn != 0 || laid.move_user != (0.0, 0.0);
     let m = primary.tm_before;
     let tlm = line_before.map_or(m, |t| [m[0], m[1], m[2], m[3], t[0], t[1]]);
     let (moved_tm, restore_tm) = if moved {
-        let tm = |m: [f64; 6], x: f64, y: f64| -> Result<String, EditProblem> {
+        let tm = |m: [f64; 6]| -> Result<String, EditProblem> {
             Ok(format!(
                 "{} {} {} {} {} {} Tm",
                 fmt_precise(m[0])?,
                 fmt_precise(m[1])?,
                 fmt_precise(m[2])?,
                 fmt_precise(m[3])?,
-                fmt_precise(x)?,
-                fmt_precise(y)?
+                fmt_precise(m[4])?,
+                fmt_precise(m[5])?
             ))
         };
-        (
-            Some(tm(m, m[4] + laid.move_text.0, m[5] + laid.move_text.1)?),
-            Some(tm(tlm, tlm[4], tlm[5])?),
-        )
+        (Some(tm(laid.placed_tm)?), Some(tm(tlm)?))
     } else {
         (None, None)
     };
@@ -366,6 +368,7 @@ pub(super) fn run_plan(
     requested_text: &str,
     target: StyleTarget,
     laid: Laid,
+    continuation: bool,
 ) -> Result<RunPlan, EditProblem> {
     let content = &model.content;
     let records: Vec<&ShowRecord> = run
@@ -381,11 +384,12 @@ pub(super) fn run_plan(
             .map_err(|op| problem(P::EditVerifyFailed, format!("replacement grammar: {op}")))
     };
     let line_before = model.walk.line_matrix_before(primary.seq);
-    let (primary_text, seg_count) = primary_bytes(content, primary, line_before, &target, &laid)?;
+    let (primary_text, seg_count) =
+        primary_bytes(content, primary, line_before, &target, &laid, continuation)?;
     grammar(&primary_text, seg_count)?;
     let mut splices = vec![splice_of(content, primary, primary_text)?];
     let mut emitted_records = vec![seg_count];
-    for (m, rec) in records.iter().enumerate().skip(1) {
+    for (m, rec) in records.iter().enumerate().skip(1).filter(|_| !continuation) {
         let text = absorbed_bytes(
             content,
             rec,
@@ -425,6 +429,12 @@ pub(super) fn run_plan(
             run.origin.0 + laid.move_user.0,
             run.origin.1 + laid.move_user.1,
         ),
+        source_dir: run.dir,
+        dir: apply_linear(
+            &display_rotation(i64::from(target.turn) * 90),
+            run.dir.0,
+            run.dir.1,
+        ),
         primary_pen_after: primary.pen_after,
         member_pen_after: records.iter().map(|r| r.pen_after).collect(),
         tfs: target.tfs,
@@ -446,6 +456,7 @@ pub(super) fn run_plan(
         target,
         splices,
         expected,
+        continuations: Vec::new(),
         new_rect: laid.new_rect,
     })
 }
@@ -486,6 +497,7 @@ pub(crate) fn rebuild_parts(content: &PageContent, plan: &mut PagePlan) {
 }
 
 /// The page plan of `runs` over `content` (no image moves).
+#[cfg(test)]
 pub(crate) fn assemble_page_plan(
     content: &PageContent,
     page_index: u32,
@@ -507,6 +519,10 @@ pub(crate) fn assemble_page_plan_with_images(
         splices.extend(image.splices());
     }
     let mut plan = PagePlan {
+        relocations: Default::default(),
+        native_regions: Vec::new(),
+        native_splices: Vec::new(),
+        device_fonts: Default::default(),
         page_index,
         runs,
         images,

@@ -12,6 +12,7 @@ import {
   editsSignature,
   estimateCaretOffsets,
   estimateDeltaPt,
+  flowAdvances,
   fontsByKey,
   isNoOpEdit,
   missingChars,
@@ -124,6 +125,18 @@ function verdict(overrides: Partial<TextEditVerdict>): TextEditVerdict {
 
 const COMBINING_BREVE = String.fromCharCode(0x0306);
 const LINE_SEPARATOR = String.fromCharCode(0x2028);
+
+describe("advances at a paragraph seam", () => {
+  it("retains the prefix kerning, but not kerning from a deleted pair", () => {
+    const original = run();
+    const stops = original.caretOffsets.map((x, i) => i >= 2 ? x - 1.2 : x);
+    const r = run({ caretOffsets: stops }, { originalWidth: HELLO_WIDTH - 1.2 });
+    expect(flowAdvances(r, FONTS, "Hello", {})).toEqual(stops);
+    expect(flowAdvances(r, FONTS, "Hello!", {})[6]).toBeCloseTo(HELLO_WIDTH - 1.2 + 3.336);
+    expect(flowAdvances(r, FONTS, "lo", {})[2]).toBeCloseTo(2.664 + 6.672);
+    expect(flowAdvances(r, FONTS, "Helo", {})[4]).toBeCloseTo(HELLO_WIDTH - 1.2 - 2.664);
+  });
+});
 
 describe("normaliseTyped", () => {
   it("composes to NFC (g + combining breve → ğ)", () => {

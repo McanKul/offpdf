@@ -147,6 +147,16 @@ pub struct PageModel {
     pub record_reason: Vec<Option<TextReason>>,
 }
 
+impl TextRun {
+    /// Restricted translation is not permission to edit the words. Check
+    /// every refusal, including the page-wide checks after grouping.
+    pub fn move_only(&self, walk: &PageWalk) -> bool {
+        matches!(self.reasons.as_slice(), [TextReason::ActualText])
+            && matches!(self.members.as_slice(), [i] if walk.records.get(*i)
+                .is_some_and(|r| r.matching_ligature))
+    }
+}
+
 impl PageModel {
     pub fn run(&self, id: &str) -> Option<&TextRun> {
         self.runs.iter().find(|r| r.id == id)
@@ -212,6 +222,9 @@ pub fn model_of(
     content: PageContent,
     mut walk: PageWalk,
 ) -> PageModel {
+    for record in &mut walk.records {
+        record.matching_ligature = reasons::matching_ligature(record, &walk.ops);
+    }
     walk.drop_ops();
     let out = build_runs(ctx, page_index, &content, &walk);
     if out.release_walk {

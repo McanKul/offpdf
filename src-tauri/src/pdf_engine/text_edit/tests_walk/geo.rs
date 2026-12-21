@@ -28,7 +28,7 @@ fn geo_01_to_09_orientation_cases() {
             "GEO-02 180°",
             "BT /F1 12 Tf -1 0 0 -1 300 400 Tm (Turned) Tj ET",
             "Turned",
-            Some(R::RotatedText),
+            None,
         ),
         (
             "GEO-03 mirror",
@@ -52,7 +52,7 @@ fn geo_01_to_09_orientation_cases() {
             "GEO-06 45°",
             "BT /F1 12 Tf 0.7071 0.7071 -0.7071 0.7071 300 400 Tm (Angle) Tj ET",
             "Angle",
-            Some(R::RotatedText),
+            None,
         ),
         (
             "GEO-07 skew",
@@ -91,10 +91,11 @@ fn geo_01_to_09_orientation_cases() {
         ([12.0, 0.0, 0.0, 12.0, 0.0, 0.0], Orientation::Upright),
         ([12.0, 0.0, 6.0, 12.0, 0.0, 0.0], Orientation::Upright),
         ([12.0, 0.0, 6.1, 12.0, 0.0, 0.0], Orientation::Skewed),
-        ([0.0, 12.0, -12.0, 0.0, 0.0, 0.0], Orientation::Rotated),
+        ([0.0, 12.0, -12.0, 0.0, 0.0, 0.0], Orientation::Turned),
+        ([0.0, -9.0, 12.0, 0.0, 0.0, 0.0], Orientation::Turned),
         ([0.0, 12.0, 12.0, 0.0, 0.0, 0.0], Orientation::Skewed),
         ([0.0, 0.0, 0.0, 12.0, 0.0, 0.0], Orientation::ZeroSize),
-        ([-12.0, 0.0, 0.0, -12.0, 0.0, 0.0], Orientation::Rotated),
+        ([-12.0, 0.0, 0.0, -12.0, 0.0, 0.0], Orientation::Turned),
         ([12.0, 0.0, 0.0, -12.0, 0.0, 0.0], Orientation::Mirrored),
     ] {
         assert_eq!(classify_orientation(&m), want, "{m:?}");
@@ -119,14 +120,79 @@ fn geo_10_rotate_pairs_judged_as_displayed() {
         );
         assert_eq!(
             reason_of(&model0(fx::rotated(angle, false)), "Rotated page"),
-            Some(R::RotatedText),
-            "GEO-10 /Rotate {angle} with user-upright text is turned on screen"
+            None,
+            "GEO-10 /Rotate {angle} with user-upright text has an orthogonal baseline"
         );
     }
     let r = display_rotation(90);
     assert_eq!(
         mul(&[0.0, 1.0, -1.0, 0.0, 0.0, 0.0], &r),
         [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn angled_text_requires_a_proven_right_handed_basis() {
+    for matrix in ["3 4 -8 6", "-1 1 -1 -1", ".00001 -1 1 .00001"] {
+        let program = format!("BT /F1 14 Tf 75 Tz {matrix} 265 390 Tm (Shape) Tj ET");
+        assert_eq!(one(&program, "Shape"), None, "{matrix}");
+    }
+    for matrix in [
+        "3 4 8 -6",                  // perpendicular reflection
+        "3 4 -8 6.00001",            // unequal axes, slight shear
+        ".7071 .7071 -.7071 .70711", // within the old loose rotation tolerance
+        "-1 1 0 -1",                 // shear
+    ] {
+        let program = format!("BT /F1 14 Tf {matrix} 265 390 Tm (Shape) Tj ET");
+        assert!(one(&program, "Shape").is_some(), "{matrix}");
+    }
+    let line = "BT /F1 14 Tf .6 .8 -.8 .6 265 390 Tm (Shape) Tj ET";
+    assert_eq!(
+        one(&format!("{line} {line}"), "Shape"),
+        Some(R::DuplicateText)
+    );
+    assert_eq!(
+        one(&format!("255 390 90 9 re W n {line}"), "Shape"),
+        Some(R::Clipped)
+    );
+    assert_eq!(
+        one("BT /F1 -14 Tf .6 .8 -.8 .6 265 390 Tm (Shape) Tj ET", "Shape"),
+        Some(R::RotatedText)
+    );
+}
+
+#[test]
+fn quarter_turns_require_two_orthogonal_axes_and_all_other_run_guards() {
+    for matrix in ["0 -1 1 0", "0 1 -1 0", "-1 0 0 -1", "0 -2 1.5 0"] {
+        let program = format!("BT /F1 14 Tf 75 Tz {matrix} 265 390 Tm (Shape) Tj ET");
+        assert_eq!(one(&program, "Shape"), None, "{matrix}");
+    }
+    for matrix in [
+        "0 -1 -1 0", // reflection across a diagonal
+        "0 1 1 0",
+        "0 -1 1 .00001", // nearly square but still sheared
+        "-1 0 .00001 -1",
+        ".00001 -1 1 .00002",
+        "0 -1 0 0",
+    ] {
+        let program = format!("BT /F1 14 Tf {matrix} 265 390 Tm (Shape) Tj ET");
+        assert!(one(&program, "Shape").is_some(), "{matrix}");
+    }
+    let turned = "BT /F1 14 Tf 0 -1 1 0 265 390 Tm (Shape) Tj ET";
+    assert_eq!(
+        one(&format!("{turned} {turned}"), "Shape"),
+        Some(R::DuplicateText)
+    );
+    assert_eq!(
+        one(&format!("260 380 90 30 re W n {turned}"), "Shape"),
+        Some(R::Clipped)
+    );
+    assert_eq!(
+        one(
+            "BT /F1 14 Tf -100 Tz 0 1 1 0 265 390 Tm (Shape) Tj ET",
+            "Shape"
+        ),
+        Some(R::RotatedText)
     );
 }
 

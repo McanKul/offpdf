@@ -73,6 +73,9 @@ jobs:
           pdftotext -v 2>&1 | head -n 1
           pdftoppm -v 2>&1 | head -n 1
 
+      - name: Validate paragraph layout fixtures
+        run: LC_ALL=C python3 -m unittest discover -s fixtures/paragraph-layout -p 'test_layout.py'
+
       - name: Use stable Rust
         run: rustup default stable
 

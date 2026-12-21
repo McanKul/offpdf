@@ -13,8 +13,8 @@
 //! HIGH-A).
 
 use super::{dilate, union, user_rect_to_text_frame, NearGlyphs, Word};
-use crate::pdf_engine::text_edit::geometry::PageGeometry;
-use crate::pdf_engine::text_edit::limits::{EDIT_BAND_PAD_PT, WORD_BBOX_TOL_PT};
+use crate::pdf_engine::text_edit::geometry::{apply_linear, display_rotation, PageGeometry};
+use crate::pdf_engine::text_edit::limits::{EDIT_BAND_PAD_PT, STATE_EPSILON, WORD_BBOX_TOL_PT};
 use crate::pdf_engine::text_edit::rewrite::ExpectedRun;
 
 /// A G-TEXT failure: (check id, detail).
@@ -435,6 +435,19 @@ pub(super) struct WordsOutcome {
     pub neighbours: Vec<[f64; 4]>,
 }
 
+/// On a diagonal Poppler splits e.g. "Blue sky" into "y", "sk", "Blue" in
+/// page-row order. Order the extracted boxes along the signed baseline, with
+/// the same page rotation and downward y axis as pdftotext. Do not alter any
+/// word, box or membership test. Axis-aligned lines retain Poppler's order.
+fn baseline_order(words: &mut [&Word], dir: (f64, f64), geom: &PageGeometry) {
+    if dir.0.abs() <= STATE_EPSILON || dir.1.abs() <= STATE_EPSILON {
+        return;
+    }
+    let (dx, dy) = apply_linear(&display_rotation(geom.rotate), dir.0, dir.1);
+    let along = |w: &Word| (w.x0 + w.x1) * dx - (w.y0 + w.y1) * dy;
+    words.sort_by(|a, b| along(a).total_cmp(&along(b)));
+}
+
 /// G-TEXT. `near`: our model's glyphs around the edits (where a word is a neighbour).
 pub(super) fn check_words(
     src: &[Word],
@@ -477,8 +490,10 @@ pub(super) fn check_words(
     let mut gone = None;
     let mut neighbour_boxes = Vec::new();
     for ((exp, _, new_rect, old), band) in edits.iter().zip(&bands) {
-        let src_band: Vec<&Word> = src.iter().filter(|w| in_band(w, *band)).collect();
-        let dst_band: Vec<&Word> = dst.iter().filter(|w| in_band(w, *band)).collect();
+        let mut src_band: Vec<&Word> = src.iter().filter(|w| in_band(w, *band)).collect();
+        let mut dst_band: Vec<&Word> = dst.iter().filter(|w| in_band(w, *band)).collect();
+        baseline_order(&mut src_band, exp.source_dir, geom);
+        baseline_order(&mut dst_band, exp.dir, geom);
         // Neighbours on the edited line (table cells, tab stops) are set aside: Poppler orders a
         // line's words by position, so a changed line that now runs into them would interleave
         // with them (review-T5 live B2: an overlap is a warning, not a refusal).
@@ -498,7 +513,22 @@ pub(super) fn check_words(
         }));
         // A neighbour that moved stays among the line's words, between the new ones: it is the
         // reason the new text does not read (review-final HIGH-1).
-        band_text(exp, old, &before, &after).map_err(|f| {
+        // A move spans both the old and new baseline. Another edited line may
+        // legitimately bring a word into this band, e.g. while reflowing a paragraph.
+        // Count the peer's source and destination independently, never the whole page.
+        let in_scope = |rect: [f64; 4]| {
+            let r = user_rect_to_text_frame(rect, geom);
+            let centre = (r[1] + r[3]) / 2.0;
+            band.0 <= centre && centre <= band.1
+        };
+        let peers: Vec<_> = edits.iter()
+            .filter(|(peer, _, _, _)| peer.run_id != exp.run_id)
+            .map(|(peer, from, to, text)| (
+                if in_scope(*from) { text.as_str() } else { "" },
+                if in_scope(*to) { peer.requested_text.as_str() } else { "" },
+            ))
+            .collect();
+        band_text(exp, old, &before, &after, &peers).map_err(|f| {
             match (&miss, f.1.starts_with(NEW_TEXT)) {
                 (Some(m), true) => m.clone(),
                 _ => f,
@@ -521,6 +551,7 @@ fn band_text(
     old: &str,
     before: &[String],
     after: &[String],
+    peers: &[(&str, &str)],
 ) -> Result<(), Fail> {
     let (before_text, after_text) = (before.concat(), after.concat());
     // The request, not the planner's reading of its glyphs (§B.15 "each non-empty new text").
@@ -537,11 +568,17 @@ fn band_text(
             count_of(&before_text, &old_folded),
             count_of(&after_text, &old_folded),
         );
-        if a + 1 > b {
+        if a + 1 > b && a + 1 > b + introduced(peers, |t| count_of(&fold(t), &old_folded)) {
             return Err(("words", format!("old text {old_folded:?} still extracted")));
         }
     }
-    removed_words_gone(old, &exp.requested_text, before, after)
+    removed_words_gone(old, &exp.requested_text, before, after, peers)
+}
+
+fn introduced(peers: &[(&str, &str)], count: impl Fn(&str) -> usize) -> usize {
+    let old: usize = peers.iter().map(|(s, _)| count(s)).sum();
+    let new: usize = peers.iter().map(|(_, s)| count(s)).sum();
+    new.saturating_sub(old)
 }
 
 /// Every word the edit removed (a word of the old text the new text has fewer of) must be
@@ -553,6 +590,7 @@ fn removed_words_gone(
     new: &str,
     before: &[String],
     after: &[String],
+    peers: &[(&str, &str)],
 ) -> Result<(), Fail> {
     let words = |t: &str| -> Vec<String> {
         t.split_whitespace()
@@ -573,7 +611,8 @@ fn removed_words_gone(
         if removed == 0 || had < removed {
             continue;
         }
-        if count(after, w) > had - removed {
+        let actual = count(after, w);
+        if actual > had - removed && actual > had - removed + introduced(peers, |s| count(&words(s), w)) {
             return Err(("words", format!("removed word {w:?} still extracted")));
         }
     }

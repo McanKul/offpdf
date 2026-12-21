@@ -7,6 +7,10 @@ dist
 dist-ssr
 *.local
 
+# Local test output (Playwright screenshots, Python caches)
+/output/
+__pycache__/
+
 # Tauri / Rust
 src-tauri/target
 src-tauri/gen
