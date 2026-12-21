@@ -14,7 +14,6 @@ on:
       - scripts/smoke-linux-appimage.sh
       - src-tauri/src/pdf_engine/qpdf.rs
       - src-tauri/src/pdf_engine/text_edit/engines.rs
-      - src-tauri/vendor/heif-rs/build.rs
   workflow_dispatch:
 
 permissions:

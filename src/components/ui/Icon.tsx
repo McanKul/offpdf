@@ -74,6 +74,8 @@ export type IconName =
   | "alignMiddle"
   | "alignBottom"
   | "copy"
+  | "group"
+  | "ungroup"
   | "clipboard"
   | "circle"
   | "ellipse"
@@ -85,6 +87,16 @@ export type IconName =
   | "keyboard";
 
 const PATHS: Record<IconName, JSX.Element> = {
+  group: <>
+    <rect x="2" y="2" width="20" height="20" rx="3" strokeDasharray="3 2" />
+    <rect x="6" y="6" width="8" height="7" rx="1" />
+    <path d="M15 11h3v7h-8v-4" />
+  </>,
+  ungroup: <>
+    <rect x="2" y="2" width="9" height="8" rx="1.5" />
+    <rect x="13" y="14" width="9" height="8" rx="1.5" />
+    <path d="M15 3h6v6M3 15v6h6" strokeDasharray="2 3" />
+  </>,
   merge: (
     <>
       <path d="M7 3v6a3 3 0 0 0 3 3h8" />

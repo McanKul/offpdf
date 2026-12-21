@@ -3,6 +3,8 @@
 
 #![cfg(test)]
 
+mod placed_pictures;
+
 use crate::error::AppError;
 use crate::models::PageGroup;
 use crate::pdf_engine::edit_overlay::{
@@ -670,6 +672,14 @@ impl Harness {
                     .map_err(|e| AppError::io("qpdf failed to start", e))?;
                 let code = out.status.code();
                 if out.status.success() || code == Some(3) {
+                    if args.iter().any(|arg| arg == "--overlay") || args.last()
+                        .is_some_and(|path| Path::new(path).ends_with("dest-boxes.pdf"))
+                    {
+                        // Capture the actual qpdf compositor before the verified
+                        // editable stream pass, after restoring MediaBox on
+                        // asymmetric crops. Both renders need the same frame.
+                        std::fs::copy(args.last().unwrap(), self.work.join("composed.pdf")).unwrap();
+                    }
                     Ok(())
                 } else {
                     Err(AppError::engine_failed(
@@ -683,6 +693,34 @@ impl Harness {
 
     fn overlay_pdf(&self) -> PathBuf {
         self.work.join("overlay.pdf")
+    }
+
+    /// These fixtures are one-page vector/text overlays. The source must
+    /// be byte-for-byte intact in the new program; compare the final pixels
+    /// with the exact qpdf composition at twice the normal verification DPI.
+    fn checked_composition(&self) -> PathBuf {
+        use crate::pdf_engine::text_edit::{
+            engines::{Engines, RunOpts}, poppler::render_page, tests_e2e::page_parts,
+        };
+        let reference = self.work.join("composed.pdf");
+        let contents = page_parts(&self.dest, 0);
+        if contents.len() == 1 {
+            // On a qpdf-only installation, verify the actual published wrapper.
+            assert_eq!(contents, page_parts(&reference, 0));
+            return self.dest.clone();
+        }
+        let [open, original, overlay] = contents.as_slice() else {
+            panic!("unexpected number of page streams: {}", contents.len());
+        };
+        assert_eq!(open, b"q\n");
+        assert_eq!(*original, page_parts(&self.src, 0).concat());
+        assert!(overlay.starts_with(b"\nn\nQ\nq\n") && overlay.ends_with(b"Q\n"));
+        let engines = Engines::for_export(&self.qpdf, None).unwrap();
+        let render = |pdf: &Path| {
+            render_page(&engines, pdf, 1, 144, &self.work, &RunOpts::default()).unwrap()
+        };
+        assert!(render(&reference) == render(&self.dest), "published canvas changed at 144 DPI");
+        reference
     }
 
     fn assert_dest_checks(&self) {
@@ -885,6 +923,8 @@ fn integ_rotate_90_image_meets_not_stretches() {
             page_index: 0,
             rect: rect.clone(),
             path: png.to_string_lossy().into_owned(),
+            sha256: None,
+            effects: None,
             opacity: None,
             object_rotate: 0.0,
             keep_aspect: Some(true),
@@ -979,6 +1019,8 @@ fn integ_repeated_image_embeds_once() {
             h: 80.0,
         },
         path: path.clone(),
+        sha256: None,
+        effects: None,
         opacity: None,
         object_rotate: 0.0,
         keep_aspect: Some(true),
@@ -1032,6 +1074,8 @@ fn integ_oversized_jpeg_is_rejected_without_dest() {
                 h: 80.0,
             },
             path: jpg.to_string_lossy().into_owned(),
+            sha256: None,
+            effects: None,
             opacity: None,
             object_rotate: 0.0,
             keep_aspect: Some(true),
@@ -1197,7 +1241,7 @@ fn integ_t1v_dest_page_cm_no_translation() {
         listed_re_ops(&dest)
     );
 
-    let compositor = first_page_contents(&fx.dest);
+    let compositor = first_page_contents(&fx.checked_composition());
     assert!(
         compositor.contains("cm") && compositor.contains("Do"),
         "dest page /Contents must be the qpdf compositor (cm + Do), not a form body: {compositor:?}"
@@ -1324,7 +1368,8 @@ fn integ_offset_crop_smaller_trim_preserves_source_and_overlay_all_rotations() {
         };
         assert_eq!(saved_rotate, rotate, "Rotate {rotate} must survive");
 
-        let forms = form_streams(&fx.dest);
+        let reference = fx.checked_composition();
+        let forms = form_streams(&reference);
         let (source_dict, source_stream) = forms
             .iter()
             .find(|(_, stream)| stream.contains("0 1 0 rg 82 46 40 30 re f"))
@@ -1353,7 +1398,7 @@ fn integ_offset_crop_smaller_trim_preserves_source_and_overlay_all_rotations() {
             &format!("Rotate {rotate}: source marker transform"),
         );
 
-        assert_source_overlay_cm_match(&fx.dest, &format!("Rotate {rotate}"));
+        assert_source_overlay_cm_match(&reference, &format!("Rotate {rotate}"));
 
         fx.assert_dest_checks();
         fx.cleanup();
@@ -1374,7 +1419,7 @@ fn integ_box_normalization_restores_missing_crop_and_trim_entries() {
     assert_box_near(&page, b"MediaBox", [0.0, 0.0, 612.0, 792.0]);
     assert_box_near(&page, b"CropBox", [72.0, 36.0, 540.0, 720.0]);
     assert!(page.get(b"TrimBox").is_err(), "must not invent TrimBox");
-    assert_source_overlay_cm_match(&no_trim.dest, "missing TrimBox");
+    assert_source_overlay_cm_match(&no_trim.checked_composition(), "missing TrimBox");
     no_trim.assert_dest_checks();
     no_trim.cleanup();
 
@@ -1390,7 +1435,7 @@ fn integ_box_normalization_restores_missing_crop_and_trim_entries() {
     assert_box_near(&page, b"MediaBox", [0.0, 0.0, 612.0, 792.0]);
     assert!(page.get(b"CropBox").is_err(), "must not invent CropBox");
     assert_box_near(&page, b"TrimBox", [100.0, 100.0, 400.0, 500.0]);
-    assert_source_overlay_cm_match(&no_crop.dest, "missing CropBox");
+    assert_source_overlay_cm_match(&no_crop.checked_composition(), "missing CropBox");
     no_crop.assert_dest_checks();
     no_crop.cleanup();
 }

@@ -416,8 +416,10 @@ fn bench_image_move_child() {
     let dx = 50.0;
     let dy = 30.0;
     let edit = ImageEditIn {
+        effects: None,
         locator: img.locator.clone(),
         move_by: MoveIn { x: dx, y: dy },
+        size: None,
     };
     let started = Instant::now();
     let p = service::preview_edits(
@@ -441,7 +443,7 @@ fn bench_image_move_child() {
         p.page_pdf.is_some(),
         "bench image move produced a page pdf"
     );
-    // Emita un registro simple que el bench outer pueda recoger.
+    // The test runner may print its progress prefix on the same line.
     println!("BENCH03_IMAGE_MOVE|{:?}", ms(took));
 }
 
@@ -462,11 +464,8 @@ fn bench_03_image_move() {
     );
     let ms = out
         .lines()
-        .find_map(|l| {
-            l.strip_prefix("BENCH03_IMAGE_MOVE|").map(|v| {
-                v.parse::<f64>().unwrap_or(f64::NAN)
-            })
-        })
+        .find_map(|l| l.split_once("BENCH03_IMAGE_MOVE|")?.1.trim().parse::<f64>().ok())
+        .filter(|ms| ms.is_finite() && *ms >= 0.0)
         .unwrap_or_else(|| panic!("no BENCH03 row:\n{out}"));
     println!(
         "\nBENCH-03 ({} build; one image move preview)\n",

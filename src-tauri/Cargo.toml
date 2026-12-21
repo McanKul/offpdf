@@ -1,6 +1,6 @@
 [package]
 name = "offpdf"
-version = "0.5.1"
+version = "0.6.0"
 description = "Free, open-source, offline-first desktop PDF utility."
 authors = ["OffPDF contributors"]
 edition = "2021"
@@ -27,6 +27,8 @@ fs2 = "0.4"
 
 # Read/write PDF page boxes (used for cropping).
 lopdf = "0.34"
+# Fast, allocation-free byte searches during PDF preflight (already in the lockfile).
+memchr = "2"
 # Bounded Flate decoding and collision-resistant source identity for Edit text.
 flate2 = "1"
 sha2 = "0.10"
@@ -43,9 +45,9 @@ image = { version = "0.25", default-features = false, features = [
     "webp",
     "tiff",
 ] }
-# Decode iPhone/iPad HEIC and HEIF photos. libheif is built and linked into the
-# app so users do not need to install a system codec or upload their photos.
-heif-rs = { path = "vendor/heif-rs" }
+# Decode iPhone/iPad HEIC and HEIF photos in pure Rust (no libheif C/C++ FFI or
+# system codecs required).
+heifer = { version = "1.2.0", features = ["image"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
@@ -54,6 +56,20 @@ tauri-plugin-single-instance = "2"
 # By default Tauri uses custom protocols. Keep network features off.
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+# Every source and verified copy is fingerprinted and searched in full. Keep
+# those two inner loops fast even when the editor itself is built for debugging.
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.release.package.memchr]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
 
 [profile.release]
 panic = "abort"

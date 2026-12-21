@@ -25,9 +25,11 @@ export function pointerAngleDeg(
 
 /** Normalize to (-180, 180]. */
 export function normalizeDeg(deg: number): number {
-  let d = ((((deg + 180) % 360) + 360) % 360) - 180;
-  if (d === -180) d = 180;
-  return Math.round(d * 10) / 10;
+  const d = ((((deg + 180) % 360) + 360) % 360) - 180;
+  const rounded = Math.round(d * 10) / 10;
+  if (rounded === -180) return 180;
+  if (rounded === 0) return 0;
+  return rounded;
 }
 
 export function snapDeg(deg: number, step = 15): number {

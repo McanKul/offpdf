@@ -43,11 +43,23 @@ export function remapEditDocument(
     objects.push(clone);
   }
   const keep = new Set(objects.map((o) => o.id));
+  const frames = doc.frames?.flatMap((f) => {
+    const next = indexOf.get(oldKeys[f.pageIndex]);
+    return next === undefined ? [] : [{ ...f, members: [...f.members], pageIndex: next }];
+  });
+  const groups = doc.groups?.flatMap((g) => {
+    const next = indexOf.get(oldKeys[g.pageIndex]);
+    if (next === undefined) return [];
+    const members = g.members.filter((m) => !m.startsWith("added:") || keep.has(m.slice(6)));
+    return members.length < 2 ? [] : [{ ...g, members, pageIndex: next }];
+  });
   return {
     document: {
       version: doc.version,
       objects,
       selectedIds: doc.selectedIds.filter((id) => keep.has(id)),
+      ...(groups?.length && { groups }),
+      ...(frames?.length && { frames }),
     },
     droppedIds,
   };

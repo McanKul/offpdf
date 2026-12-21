@@ -1,0 +1,11 @@
+.vn-layer { position: absolute; inset: 0; z-index: 4; overflow: visible; touch-action: none; user-select: none; }
+.vn-dot { cursor: grab; outline: none; }
+.vn-dot:active { cursor: grabbing; }
+.vn-marker { stroke: #255fd1; stroke-width: 1.7; fill: #fff; }
+.vn-dot:hover .vn-marker, .vn-dot[aria-pressed="true"] .vn-marker { stroke: white; fill: #2152ce; }
+.vn-dot:focus-visible .vn-marker { outline: 2px solid #1742b9; outline-offset: 2px; }
+.vn-controls { display: grid; gap: 8px; padding-block: 8px; }
+.vn-controls [role="group"] { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.vn-controls [role="group"] button { flex: 1; border: 0; padding: 7px 3px; color: inherit; background: transparent; font-size: 12px; cursor: pointer; }
+.vn-controls [role="group"] button:disabled { opacity: .45; cursor: default; }
+.vn-controls [role="group"] button:enabled:hover { background: var(--primary-soft); color: var(--primary); }

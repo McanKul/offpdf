@@ -265,6 +265,19 @@ impl<'a> Walker<'a> {
                 }
                 (model.content_hash, Some((key, model)))
             }
+            Lookup::Missing if frame.root => {
+                let pending = self.proposed_fonts.and_then(|fonts| {
+                    fonts.values().find(|f| f.resource.as_bytes() == name)
+                });
+                if let Some(f) = pending {
+                    let model = f.model.clone();
+                    self.mem.font(&model)?;
+                    self.note_root_font(name, &model)?;
+                    (model.content_hash, Some((model.key, model)))
+                } else {
+                    (0, None)
+                }
+            }
             Lookup::Missing => (0, None),
             Lookup::Broken(w) => return Err(Stop::malformed(format!("font {w}"))),
         };
@@ -466,6 +479,7 @@ impl<'a> Walker<'a> {
         }
         Ok(ShowRecord {
             seq,
+            matching_ligature: false,
             depth: frame.depth,
             form_chain: frame.chain.clone(),
             op: kind,

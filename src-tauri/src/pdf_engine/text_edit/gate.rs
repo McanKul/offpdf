@@ -503,8 +503,27 @@ fn check_a5(
             .ok_or_else(|| a_fail("A5", Some(page), "edited run not on the page"))?;
         let r = old.rect;
         let n = run.new_rect;
+        // Independent extraction sees one old run and a whole new paragraph.
+        // Keep all new masks before the old ones (ExpectedRun::new_glyph_masks).
+        let mut expected = run.expected.clone();
+        if !run.continuations.is_empty() {
+            let glyph_count = expected.glyph_origins.len();
+            if expected.mask_boxes.len() < glyph_count {
+                return Err(a_fail("A5", Some(page), "missing masks for wrapped text"));
+            }
+            let old_boxes = expected.mask_boxes.split_off(glyph_count);
+            for fragment in &run.continuations {
+                let row = &fragment.expected;
+                expected.requested_text.push_str(fragment.separator);
+                expected.requested_text.push_str(&row.requested_text);
+                expected.glyph_origins.extend_from_slice(&row.glyph_origins);
+                expected.mask_boxes.extend_from_slice(row.new_glyph_masks());
+                expected.glyphs_changed |= row.glyphs_changed;
+            }
+            expected.mask_boxes.extend(old_boxes);
+        }
         edits.push((
-            run.expected.clone(),
+            expected,
             [r[0], r[1], r[0] + r[2], r[1] + r[3]],
             [n[0], n[1], n[0] + n[2], n[1] + n[3]],
             old.text.clone(),
@@ -512,11 +531,16 @@ fn check_a5(
         olds.push(old);
     }
     let near = NearGlyphs::of(model, &olds, &edits, after_geom, dpi);
-    let image_regions: Vec<[f64; 4]> = page_in
+    // A4 checked the edited vector slots and each repositioned image invocation.
+    // Keep the ordinary independent word and outside-pixel checks; just extend
+    // their allowed ink areas by the planner's old and new path bounds.
+    let paint_regions: Vec<[f64; 4]> = page_in
         .plan
         .images
         .iter()
         .flat_map(|image| [image.old_bbox, image.new_bbox])
+        .chain(page_in.plan.native_regions.iter().copied())
+        .chain(page_in.plan.relocations.order_regions.iter().copied())
         .collect();
     let report = check_independent(
         &before.0,
@@ -526,7 +550,7 @@ fn check_a5(
         after_geom,
         &edits,
         &near,
-        &image_regions,
+        &paint_regions,
         dpi,
     )
     .map_err(|(check, detail)| {

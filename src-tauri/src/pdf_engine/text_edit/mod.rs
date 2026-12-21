@@ -36,12 +36,14 @@ pub(crate) mod content;
 pub(crate) mod decode;
 pub(crate) mod engines;
 pub(crate) mod lexer;
+pub(crate) mod native_paint;
 pub(crate) mod limits;
 pub(crate) mod reasons;
 pub(crate) mod snapshot;
 
 // T2 fonts
 pub(crate) mod fonts;
+pub(crate) mod device_fonts;
 
 // T3 walker, runs, reading order
 pub(crate) mod context;
@@ -58,6 +60,8 @@ pub(crate) mod encode;
 pub(crate) mod fit;
 pub(crate) mod gate;
 pub(crate) mod graph;
+mod image_resources;
+pub(crate) mod canvas_overlay;
 pub(crate) mod poppler;
 pub(crate) mod preview;
 pub(crate) mod rewrite;
@@ -65,6 +69,7 @@ pub(crate) mod verify;
 
 // T5 integration
 pub(crate) mod cache;
+pub(crate) mod copy_picture;
 pub(crate) mod dto;
 pub(crate) mod export;
 pub(crate) mod service;

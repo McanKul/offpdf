@@ -1,0 +1,43 @@
+.pdf-editor__object-list li[data-layer-id] {
+  position: relative;
+  /* Cover the gap between rows, including the insertion line, for drop hit testing. */
+  padding-block: 2px;
+  margin-block: -2px;
+}
+.pdf-editor__object-list li[data-dragging] {
+  opacity: .5;
+}
+.pdf-editor__object-list li[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--primary);
+  pointer-events: none;
+}
+.pdf-editor__object-list li[data-drop="above"]::after { top: -1px; }
+.pdf-editor__object-list li[data-drop="below"]::after { bottom: -1px; }
+.pdf-editor__layer-grip {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  padding: 6px 2px;
+  touch-action: none;
+  cursor: grab;
+  color: var(--text-muted);
+}
+.pdf-editor__layer-grip:is(:hover, :focus-visible) {
+  color: var(--primary);
+  background: var(--surface-2);
+}
+.pdf-editor__layer-grip:active { cursor: grabbing; }
+.pdf-editor__object-list .pdf-editor__object-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pdf-editor__object-list .pdf-editor__object-item:disabled {
+  opacity: .65;
+  cursor: default;
+}

@@ -4,5 +4,6 @@
 pub mod files;
 pub mod pdf;
 pub mod jobs;
+pub mod layer_order;
 pub mod render;
 pub mod text_edit;

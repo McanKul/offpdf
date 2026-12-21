@@ -304,7 +304,7 @@ fn image_to_pdf_in_dir(in_path: &Path, dir: &Path) -> Result<PathBuf, AppError> 
     Ok(out_pdf)
 }
 
-/// Decode the primary image in a HEIC/HEIF container with the bundled libheif.
+/// Decode the primary image in a HEIC/HEIF container with pure-Rust `heifer`.
 fn decode_heif(path: &Path) -> Result<image::DynamicImage, AppError> {
     use image::ImageDecoder;
 
@@ -326,20 +326,26 @@ fn decode_heif(path: &Path) -> Result<image::DynamicImage, AppError> {
 
     let exceeded = Arc::new(AtomicBool::new(false));
     let reader = BoundedReader::new(file, MAX_HEIF_FILE_BYTES, exceeded.clone());
-    let decoder = heif::HeifDecoder::new(reader).map_err(|error| {
-        if exceeded.load(Ordering::Relaxed) {
-            heif_too_large()
-        } else {
-            AppError::new(
-                "INVALID_IMAGE",
-                "Could not decode this HEIC/HEIF image",
-                error.to_string(),
-            )
-            .with_suggestion("Try exporting the original photo again if the file is incomplete.")
-        }
-    })?;
+    let options = heifer::Options::new()
+        .with_max_pixels(MAX_HEIF_PIXELS)
+        .with_max_memory_bytes(MAX_HEIF_DECODED_BYTES);
+    let decoder =
+        heifer::image_crate::HeifDecoder::with_options(reader, &options).map_err(|error| {
+            if exceeded.load(Ordering::Relaxed) {
+                heif_too_large()
+            } else {
+                AppError::new(
+                    "INVALID_IMAGE",
+                    "Could not decode this HEIC/HEIF image",
+                    error.to_string(),
+                )
+                .with_suggestion(
+                    "Try exporting the original photo again if the file is incomplete.",
+                )
+            }
+        })?;
 
-    // Inspect the decoded layout before libheif allocates any pixel planes.
+    // Inspect the decoded layout before allocating any pixel planes.
     let (width, height) = decoder.dimensions();
     let color = decoder.color_type();
     let decoded_bytes = decoder.total_bytes();
@@ -355,10 +361,7 @@ fn decode_heif(path: &Path) -> Result<image::DynamicImage, AppError> {
     }
     validate_heif_limits(metadata.len(), width, height, decoded_bytes)?;
 
-    // Keep libheif's tile decoding on the calling thread. Its codec backend may
-    // still manage its own workers, but this removes libheif's background tile
-    // thread from the FFI path while decoding untrusted input.
-    let image = image::DynamicImage::from_decoder(decoder.with_threads(0)).map_err(|error| {
+    let image = image::DynamicImage::from_decoder(decoder).map_err(|error| {
         AppError::new(
             "INVALID_IMAGE",
             "Could not decode this HEIC/HEIF image",
@@ -655,10 +658,11 @@ mod tests {
     }
 
     fn sample_heif() -> Vec<u8> {
-        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 64, |x, y| {
+        let image = image::RgbImage::from_fn(64, 64, |x, y| {
             image::Rgb([(x * 3) as u8, (y * 3) as u8, ((x + y) * 2) as u8])
-        }));
-        heif::encode(&image).expect("encode HEIC fixture")
+        });
+        heifer::encode_rgb8(64, 64, image.as_raw(), &heifer::EncodeOptions::default())
+            .expect("encode HEIC fixture")
     }
 
     #[test]
@@ -753,10 +757,11 @@ mod tests {
     }
 
     fn sample_heif_rgba() -> Vec<u8> {
-        let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(64, 64, |x, y| {
+        let image = image::RgbaImage::from_fn(64, 64, |x, y| {
             image::Rgba([(x * 3) as u8, (y * 3) as u8, ((x + y) * 2) as u8, 255])
-        }));
-        heif::encode(&image).expect("encode RGBA HEIC fixture")
+        });
+        heifer::encode_rgba8(64, 64, image.as_raw(), &heifer::EncodeOptions::default())
+            .expect("encode RGBA HEIC fixture")
     }
 
     #[test]
