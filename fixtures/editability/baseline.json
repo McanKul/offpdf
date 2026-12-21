@@ -1,0 +1,2416 @@
+{
+  "schema": 1,
+  "environment": {
+    "offpdf": "0.6.0",
+    "build": "release",
+    "os": "macOS 26.4.1",
+    "arch": "aarch64",
+    "cpu": "Apple M5",
+    "cores": 10,
+    "qpdf": "qpdf version 12.3.2",
+    "poppler": "pdftotext version 26.04.0"
+  },
+  "documents": [
+    {
+      "id": "source-edit/text-tj",
+      "origin": "fixtures/source-edit/text-tj.pdf",
+      "traits": [
+        "Tj",
+        "rotate-0",
+        "intent:try-edit"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Hi\" → \"H\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/text-tj-kerned",
+      "origin": "fixtures/source-edit/text-tj-kerned.pdf",
+      "traits": [
+        "TJ",
+        "intent:try-edit"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Hi\" → \"H\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/text-cid-tounicode",
+      "origin": "fixtures/source-edit/text-cid-tounicode.pdf",
+      "traits": [
+        "CID+ToUnicode",
+        "intent:try-edit"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "FONT_NOT_EMBEDDED": 1
+        }
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/text-cid-no-tounicode",
+      "origin": "fixtures/source-edit/text-cid-no-tounicode.pdf",
+      "traits": [
+        "CID-no-ToUnicode",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "FONT_NOT_EMBEDDED": 1
+        }
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/text-type3",
+      "origin": "fixtures/source-edit/text-type3.pdf",
+      "traits": [
+        "Type3",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "TYPE3": 1
+        }
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/text-nested-form",
+      "origin": "fixtures/source-edit/text-nested-form.pdf",
+      "traits": [
+        "nested-form",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "NESTED_FORM": 1
+        }
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/text-rotated",
+      "origin": "fixtures/source-edit/text-rotated.pdf",
+      "traits": [
+        "text-rotated",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Hi\" → \"H\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/text-skewed",
+      "origin": "fixtures/source-edit/text-skewed.pdf",
+      "traits": [
+        "text-skewed",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "SKEWED_TEXT": 1
+        }
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/image-unique",
+      "origin": "fixtures/source-edit/image-unique.pdf",
+      "traits": [
+        "image-unique",
+        "intent:try-edit"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "target": "page 1: move by 10 pt, 10 pt",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "id": "source-edit/image-reused",
+      "origin": "fixtures/source-edit/image-reused.pdf",
+      "traits": [
+        "image-reused",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 2,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 2,
+        "changeable": 2,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "target": "page 1: move by 10 pt, 10 pt",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "id": "source-edit/image-in-form",
+      "origin": "fixtures/source-edit/image-in-form.pdf",
+      "traits": [
+        "image-in-form",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "NESTED_FORM": 1
+        }
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/image-inline",
+      "origin": "fixtures/source-edit/image-inline.pdf",
+      "traits": [
+        "image-inline",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "INLINE_IMAGE": 1
+        }
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/image-mask",
+      "origin": "fixtures/source-edit/image-mask.pdf",
+      "traits": [
+        "image-mask",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "target": "page 1: move by 10 pt, 10 pt",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "id": "source-edit/geom-crop-offset",
+      "origin": "fixtures/source-edit/geom-crop-offset.pdf",
+      "traits": [
+        "crop-offset",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/geom-user-unit",
+      "origin": "fixtures/source-edit/geom-user-unit.pdf",
+      "traits": [
+        "user-unit",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {
+        "GEOMETRY": 1
+      },
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/geom-rotate-90",
+      "origin": "fixtures/source-edit/geom-rotate-90.pdf",
+      "traits": [
+        "rotate-90",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/geom-rotate-180",
+      "origin": "fixtures/source-edit/geom-rotate-180.pdf",
+      "traits": [
+        "rotate-180",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "source-edit/geom-rotate-270",
+      "origin": "fixtures/source-edit/geom-rotate-270.pdf",
+      "traits": [
+        "rotate-270",
+        "intent:unsupported-stand-in"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "paragraph-layout/single-column",
+      "origin": "fixtures/paragraph-layout/single-column.pdf",
+      "traits": [
+        "paragraphs",
+        "rotate-0"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 6,
+        "changeable": 6,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Field notes\" → \"Field note\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "paragraph-layout/two-columns",
+      "origin": "fixtures/paragraph-layout/two-columns.pdf",
+      "traits": [
+        "paragraphs",
+        "rotate-0"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 4,
+        "changeable": 4,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Map of the western trail\" → \"Map of the western trai\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "paragraph-layout/list-mixed-fonts",
+      "origin": "fixtures/paragraph-layout/list-mixed-fonts.pdf",
+      "traits": [
+        "paragraphs",
+        "rotate-0"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 6,
+        "changeable": 6,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Packing list\" → \"Packing lis\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "paragraph-layout/rotated-ambiguous",
+      "origin": "fixtures/paragraph-layout/rotated-ambiguous.pdf",
+      "traits": [
+        "paragraphs",
+        "rotate-90",
+        "ambiguous-order"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 4,
+        "changeable": 4,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"First line in this box.\" → \"First line in this box\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/word",
+      "origin": "generated: text_edit::testkit::producers::word",
+      "traits": [
+        "Microsoft Word",
+        "TrueType subset",
+        "tagged"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 2,
+        "changeable": 2,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Invoice 2026\" → \"Invoice 202\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/word-tr",
+      "origin": "generated: text_edit::testkit::producers::word_tr",
+      "traits": [
+        "Microsoft Word",
+        "Turkish",
+        "mixed fonts"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Sağlık Bakanlığı Raporu\" → \"Sağlık Bakanlığı Rapor\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/libre",
+      "origin": "generated: text_edit::testkit::producers::libre",
+      "traits": [
+        "LibreOffice",
+        "symbolic TrueType"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 2,
+        "changeable": 2,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Libre text\" → \"Libre tex\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/libre-cff",
+      "origin": "generated: text_edit::testkit::producers::libre_cff",
+      "traits": [
+        "LibreOffice",
+        "CFF"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Hello Hello\" → \"Hello Hell\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/skia",
+      "origin": "generated: text_edit::testkit::producers::skia",
+      "traits": [
+        "Chrome / Google Docs",
+        "Type0",
+        "flipped matrix"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 3,
+        "changeable": 3,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Chrome\" → \"Chrom\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/quartz",
+      "origin": "generated: text_edit::testkit::producers::quartz",
+      "traits": [
+        "macOS Quartz",
+        "symbolic TrueType"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Quartz\" → \"Quart\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/per-glyph",
+      "origin": "generated: text_edit::testkit::producers::per_glyph(None)",
+      "traits": [
+        "one glyph per operator"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Per glyph line\" → \"Per glyph lin\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/pdftex",
+      "origin": "generated: text_edit::testkit::producers::pdftex",
+      "traits": [
+        "pdfTeX",
+        "Type1",
+        "no ToUnicode"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 2,
+        "changeable": 2,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Hello World\" → \"Hello Worl\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/xetex",
+      "origin": "generated: text_edit::testkit::producers::xetex",
+      "traits": [
+        "XeLaTeX",
+        "CIDFontType0C"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"XeTeX\" → \"XeTe\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/indd",
+      "origin": "generated: text_edit::testkit::producers::indd",
+      "traits": [
+        "InDesign",
+        "layers",
+        "text in Form"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 3,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {
+          "NESTED_FORM": 1,
+          "OPTIONAL_CONTENT": 1
+        }
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"visible layer\" → \"visible laye\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/std14",
+      "origin": "generated: text_edit::testkit::producers::std14",
+      "traits": [
+        "report generator",
+        "standard 14 fonts"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 3,
+        "changeable": 3,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Helvetica line\" → \"Helvetica lin\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/nonemb",
+      "origin": "generated: text_edit::testkit::producers::nonemb",
+      "traits": [
+        "font not embedded"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Not embedded\" → \"Not embedde\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/ocr",
+      "origin": "generated: text_edit::testkit::producers::ocr",
+      "traits": [
+        "scan",
+        "invisible OCR text"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 1,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {
+          "INVISIBLE_TEXT": 1
+        }
+      },
+      "images": {
+        "total": 1,
+        "changeable": 1,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no editable line"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no editable line"
+        }
+      },
+      "imageMove": {
+        "target": "page 1: move by 10 pt diagonally",
+        "preview": {
+          "status": "refused",
+          "code": "TEXT_OUTSIDE_VISIBLE_AREA"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "preview refused"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "preview refused"
+        }
+      }
+    },
+    {
+      "id": "producer/shared",
+      "origin": "generated: text_edit::testkit::producers::shared",
+      "traits": [
+        "shared content streams"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 4,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 6,
+        "changeable": 2,
+        "moveOnly": 0,
+        "refused": {
+          "SHARED_CONTENT": 4
+        }
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 3: \"Body three\" → \"Body thre\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "producer/table",
+      "origin": "generated: text_edit::editability::corpus::table",
+      "traits": [
+        "table",
+        "one operator per cell"
+      ],
+      "open": {
+        "status": "ok"
+      },
+      "pages": 1,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 9,
+        "changeable": 9,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "target": "page 1: \"Item\" → \"Ite\"",
+        "preview": {
+          "status": "ok"
+        },
+        "save": {
+          "status": "ok"
+        },
+        "check": {
+          "status": "ok"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "no movable image"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "no movable image"
+        }
+      }
+    },
+    {
+      "id": "derived/encrypted",
+      "origin": "fixtures/source-edit/text-tj.pdf, encrypted by qpdf (AES-256, empty user password)",
+      "traits": [
+        "encrypted"
+      ],
+      "open": {
+        "status": "refused",
+        "code": "ENCRYPTED"
+      },
+      "pages": 0,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "the file did not open"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "the file did not open"
+        }
+      }
+    },
+    {
+      "id": "derived/truncated",
+      "origin": "fixtures/source-edit/text-tj.pdf, first 60 % of its bytes",
+      "traits": [
+        "damaged",
+        "no xref or trailer"
+      ],
+      "open": {
+        "status": "refused",
+        "code": "INVALID_PDF"
+      },
+      "pages": 0,
+      "pageRefusals": {},
+      "textLines": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "images": {
+        "total": 0,
+        "changeable": 0,
+        "moveOnly": 0,
+        "refused": {}
+      },
+      "textEdit": {
+        "preview": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "the file did not open"
+        }
+      },
+      "imageMove": {
+        "preview": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "save": {
+          "status": "notRun",
+          "why": "the file did not open"
+        },
+        "check": {
+          "status": "notRun",
+          "why": "the file did not open"
+        }
+      }
+    }
+  ],
+  "timings": [
+    {
+      "id": "source-edit/text-tj",
+      "openMs": 6.8,
+      "checkMs": 13.1,
+      "inspectMs": 1.1,
+      "previewMs": 162.2,
+      "saveMs": 143.5,
+      "peakRssMiB": 22.2
+    },
+    {
+      "id": "source-edit/text-tj-kerned",
+      "openMs": 8.1,
+      "checkMs": 5.9,
+      "inspectMs": 0.6,
+      "previewMs": 130.1,
+      "saveMs": 143.5,
+      "peakRssMiB": 22.0
+    },
+    {
+      "id": "source-edit/text-cid-tounicode",
+      "openMs": 5.7,
+      "checkMs": 5.8,
+      "inspectMs": 0.3,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 13.2
+    },
+    {
+      "id": "source-edit/text-cid-no-tounicode",
+      "openMs": 5.2,
+      "checkMs": 5.6,
+      "inspectMs": 0.3,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 13.1
+    },
+    {
+      "id": "source-edit/text-type3",
+      "openMs": 5.2,
+      "checkMs": 5.7,
+      "inspectMs": 0.3,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 13.0
+    },
+    {
+      "id": "source-edit/text-nested-form",
+      "openMs": 5.5,
+      "checkMs": 5.6,
+      "inspectMs": 0.5,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 13.2
+    },
+    {
+      "id": "source-edit/text-rotated",
+      "openMs": 5.1,
+      "checkMs": 5.3,
+      "inspectMs": 0.5,
+      "previewMs": 123.6,
+      "saveMs": 137.4,
+      "peakRssMiB": 22.0
+    },
+    {
+      "id": "source-edit/text-skewed",
+      "openMs": 9.0,
+      "checkMs": 5.8,
+      "inspectMs": 0.5,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 13.2
+    },
+    {
+      "id": "source-edit/image-unique",
+      "openMs": 5.4,
+      "checkMs": 5.5,
+      "inspectMs": 0.3,
+      "previewMs": 94.8,
+      "saveMs": 105.5,
+      "peakRssMiB": 21.7
+    },
+    {
+      "id": "source-edit/image-reused",
+      "openMs": 5.4,
+      "checkMs": 5.7,
+      "inspectMs": 0.4,
+      "previewMs": 95.0,
+      "saveMs": 113.1,
+      "peakRssMiB": 21.9
+    },
+    {
+      "id": "source-edit/image-in-form",
+      "openMs": 5.4,
+      "checkMs": 5.5,
+      "inspectMs": 0.3,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.9
+    },
+    {
+      "id": "source-edit/image-inline",
+      "openMs": 5.3,
+      "checkMs": 5.4,
+      "inspectMs": 0.2,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.9
+    },
+    {
+      "id": "source-edit/image-mask",
+      "openMs": 5.2,
+      "checkMs": 5.6,
+      "inspectMs": 0.3,
+      "previewMs": 102.6,
+      "saveMs": 109.9,
+      "peakRssMiB": 21.8
+    },
+    {
+      "id": "source-edit/geom-crop-offset",
+      "openMs": 5.2,
+      "checkMs": 5.5,
+      "inspectMs": 0.2,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.8
+    },
+    {
+      "id": "source-edit/geom-user-unit",
+      "openMs": 5.2,
+      "checkMs": 5.4,
+      "inspectMs": 0.2,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.8
+    },
+    {
+      "id": "source-edit/geom-rotate-90",
+      "openMs": 5.2,
+      "checkMs": 5.5,
+      "inspectMs": 0.2,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.8
+    },
+    {
+      "id": "source-edit/geom-rotate-180",
+      "openMs": 5.3,
+      "checkMs": 5.4,
+      "inspectMs": 0.2,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.8
+    },
+    {
+      "id": "source-edit/geom-rotate-270",
+      "openMs": 5.1,
+      "checkMs": 5.5,
+      "inspectMs": 0.2,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.7
+    },
+    {
+      "id": "paragraph-layout/single-column",
+      "openMs": 5.2,
+      "checkMs": 5.4,
+      "inspectMs": 0.7,
+      "previewMs": 116.9,
+      "saveMs": 134.0,
+      "peakRssMiB": 17.4
+    },
+    {
+      "id": "paragraph-layout/two-columns",
+      "openMs": 5.5,
+      "checkMs": 5.5,
+      "inspectMs": 0.7,
+      "previewMs": 123.6,
+      "saveMs": 138.4,
+      "peakRssMiB": 17.4
+    },
+    {
+      "id": "paragraph-layout/list-mixed-fonts",
+      "openMs": 5.2,
+      "checkMs": 5.4,
+      "inspectMs": 0.7,
+      "previewMs": 127.0,
+      "saveMs": 146.2,
+      "peakRssMiB": 17.0
+    },
+    {
+      "id": "paragraph-layout/rotated-ambiguous",
+      "openMs": 8.1,
+      "checkMs": 5.8,
+      "inspectMs": 0.7,
+      "previewMs": 123.8,
+      "saveMs": 137.4,
+      "peakRssMiB": 17.3
+    },
+    {
+      "id": "producer/word",
+      "openMs": 5.6,
+      "checkMs": 5.8,
+      "inspectMs": 0.8,
+      "previewMs": 98.9,
+      "saveMs": 114.0,
+      "peakRssMiB": 22.8
+    },
+    {
+      "id": "producer/word-tr",
+      "openMs": 5.4,
+      "checkMs": 5.9,
+      "inspectMs": 0.8,
+      "previewMs": 113.9,
+      "saveMs": 119.5,
+      "peakRssMiB": 23.2
+    },
+    {
+      "id": "producer/libre",
+      "openMs": 5.1,
+      "checkMs": 5.6,
+      "inspectMs": 0.4,
+      "previewMs": 93.4,
+      "saveMs": 104.1,
+      "peakRssMiB": 22.3
+    },
+    {
+      "id": "producer/libre-cff",
+      "openMs": 5.5,
+      "checkMs": 5.6,
+      "inspectMs": 0.5,
+      "previewMs": 94.3,
+      "saveMs": 107.0,
+      "peakRssMiB": 22.7
+    },
+    {
+      "id": "producer/skia",
+      "openMs": 5.3,
+      "checkMs": 5.8,
+      "inspectMs": 0.5,
+      "previewMs": 98.3,
+      "saveMs": 108.5,
+      "peakRssMiB": 22.3
+    },
+    {
+      "id": "producer/quartz",
+      "openMs": 5.2,
+      "checkMs": 5.7,
+      "inspectMs": 0.4,
+      "previewMs": 93.4,
+      "saveMs": 107.2,
+      "peakRssMiB": 22.3
+    },
+    {
+      "id": "producer/per-glyph",
+      "openMs": 5.3,
+      "checkMs": 5.5,
+      "inspectMs": 0.6,
+      "previewMs": 128.6,
+      "saveMs": 144.2,
+      "peakRssMiB": 21.9
+    },
+    {
+      "id": "producer/pdftex",
+      "openMs": 5.5,
+      "checkMs": 5.7,
+      "inspectMs": 0.5,
+      "previewMs": 96.5,
+      "saveMs": 110.2,
+      "peakRssMiB": 22.6
+    },
+    {
+      "id": "producer/xetex",
+      "openMs": 5.3,
+      "checkMs": 5.7,
+      "inspectMs": 0.4,
+      "previewMs": 95.0,
+      "saveMs": 119.2,
+      "peakRssMiB": 22.3
+    },
+    {
+      "id": "producer/indd",
+      "openMs": 5.3,
+      "checkMs": 5.6,
+      "inspectMs": 0.6,
+      "previewMs": 99.4,
+      "saveMs": 106.1,
+      "peakRssMiB": 22.7
+    },
+    {
+      "id": "producer/std14",
+      "openMs": 5.0,
+      "checkMs": 5.4,
+      "inspectMs": 0.9,
+      "previewMs": 139.1,
+      "saveMs": 155.6,
+      "peakRssMiB": 22.7
+    },
+    {
+      "id": "producer/nonemb",
+      "openMs": 5.4,
+      "checkMs": 5.6,
+      "inspectMs": 0.5,
+      "previewMs": 136.7,
+      "saveMs": 143.0,
+      "peakRssMiB": 22.3
+    },
+    {
+      "id": "producer/ocr",
+      "openMs": 5.5,
+      "checkMs": 5.9,
+      "inspectMs": 0.5,
+      "previewMs": 0.2,
+      "saveMs": 0.0,
+      "peakRssMiB": 13.5
+    },
+    {
+      "id": "producer/shared",
+      "openMs": 5.4,
+      "checkMs": 5.6,
+      "inspectMs": 0.9,
+      "previewMs": 132.2,
+      "saveMs": 148.6,
+      "peakRssMiB": 22.3
+    },
+    {
+      "id": "producer/table",
+      "openMs": 5.4,
+      "checkMs": 5.7,
+      "inspectMs": 0.6,
+      "previewMs": 142.2,
+      "saveMs": 144.6,
+      "peakRssMiB": 22.3
+    },
+    {
+      "id": "derived/encrypted",
+      "openMs": 0.5,
+      "checkMs": 0.0,
+      "inspectMs": 0.0,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 12.2
+    },
+    {
+      "id": "derived/truncated",
+      "openMs": 0.1,
+      "checkMs": 0.0,
+      "inspectMs": 0.0,
+      "previewMs": 0.0,
+      "saveMs": 0.0,
+      "peakRssMiB": 11.3
+    }
+  ]
+}

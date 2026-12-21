@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "check:versions": "node scripts/check-versions.mjs",
+    "report:editability": "cargo test --release --manifest-path src-tauri/Cargo.toml --lib editability::report -- --ignored --nocapture",
     "test": "vitest run",
     "test:watch": "vitest",
     "tauri": "tauri",
