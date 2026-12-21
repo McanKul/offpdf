@@ -1,0 +1,102 @@
+/* Keep the sheet and its tools in one viewport. Only the document and
+   inspector scroll, independently of the file and Save controls. */
+.content:has(> .content__inner > .pdf-studio) {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.content__inner:has(> .pdf-studio) { max-width: none; height: 100%; }
+.pdf-studio {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background: var(--bg);
+}
+.pdf-studio__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 55px;
+  background: var(--surface);
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.pdf-studio__bar h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.pdf-studio__bar h1 svg { color: var(--primary); }
+.pdf-studio__filename {
+  flex: 1;
+  border-left: 1px solid var(--border);
+  padding-left: 12px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.pdf-studio .pdf-editor { flex: 1; gap: 0; min-width: 0; }
+.pdf-studio .pdf-editor:focus { outline: none; }
+.pdf-studio .pdf-editor:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.pdf-studio .pdf-editor__toolbar {
+  padding: 6px 12px;
+  gap: 4px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  margin: 0;
+}
+.pdf-studio .pdf-editor__toolbar .btn--sm { padding: 6px 8px; min-height: 30px; }
+.pdf-studio .pdf-editor__toolbar .pdf-editor__toolgroup { gap: 2px; }
+.pdf-studio .pdf-editor__body {
+  grid-template-columns: clamp(246px, 23vw, 310px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0;
+}
+.pdf-studio .pdf-editor__sidebar,
+.pdf-studio .pdf-editor__stage {
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  overscroll-behavior: contain;
+}
+.pdf-studio .pdf-editor__sidebar {
+  border-right: 1px solid var(--border);
+  padding: 12px;
+}
+.pdf-studio .pdf-editor__main { min-height: 0; overflow-y: auto; }
+.pdf-studio .pdf-editor__stage {
+  flex: 1 0 min(240px, 50%);
+  background: var(--surface-2);
+}
+.pdf-studio .ml-panel[data-selection] .np-layers { max-height: clamp(80px, 19vh, 190px); }
+.pdf-studio .studio-views { margin-bottom: 12px; }
+.pdf-studio .sc-box:not(.is-active, :hover, :focus-visible, .is-peek, .is-changed) .sc-outline {
+  stroke-opacity: 0;
+}
+.pdf-studio .sc-box.is-text.is-active .sc-outline { stroke-opacity: .35; }
+.pdf-studio .sc-box.is-text.is-active:hover .sc-outline { stroke-opacity: 1; }
+.pdf-studio .sc-tree .sc-row span { text-overflow: ellipsis; }
+.pdf-studio .st-banners:not(:empty) { margin: 6px 12px 0; }
+.pdf-studio .pdf-editor__page-wrap { box-shadow: var(--shadow-md); }
+.pdf-studio .modal, .pdf-start .modal {
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+.pdf-studio .modal__body, .pdf-start .modal__body { overflow-y: auto; }
+@media (max-width: 900px) {
+  .pdf-studio .pdf-editor__body { grid-template-columns: 226px minmax(0, 1fr); }
+  .pdf-studio .pdf-editor__sidebar { padding: 8px; }
+  .pdf-studio__bar { padding-inline: 10px; gap: 8px; }
+  .pdf-studio .pdf-editor__toolbar { padding-inline: 6px; }
+}

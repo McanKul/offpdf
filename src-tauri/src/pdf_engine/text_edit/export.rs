@@ -14,7 +14,7 @@ pub(crate) mod map;
 use crate::error::AppError;
 use crate::models::{JobUpdate, PageGroup};
 use crate::pdf_engine::edit_overlay::{EditDocumentIn, EditObjectIn};
-use crate::pdf_engine::text_edit::apply::{apply_update, updates_for_plan, write_update_json};
+use crate::pdf_engine::text_edit::apply::{apply_update, updates_for_plan, write_update_with_resources};
 use crate::pdf_engine::text_edit::cache::file_name;
 use crate::pdf_engine::text_edit::content::{page_content, qpdf_join, PageContent};
 use crate::pdf_engine::text_edit::context::SnapshotContext;
@@ -35,7 +35,7 @@ use crate::pdf_engine::text_edit::reasons::{
     self, save_failure, EditProblem, EditProblemCode, ProblemCtx, TextWarningCode,
 };
 use crate::pdf_engine::text_edit::rewrite::{
-    plan_page_with_images, ImageEditIn, MoveIn, PagePlan, SourceTextStyleIn, TextEditIn,
+    plan_source_page, ImageEditIn, ImageSizeIn, MoveIn, PagePlan, SourceTextStyleIn, TextEditIn,
 };
 use crate::pdf_engine::text_edit::runs::{build_page_model, PageModel};
 use crate::pdf_engine::text_edit::snapshot::{check_page_map, read_snapshot};
@@ -72,6 +72,28 @@ pub struct SourceImageSpec {
     pub locator: String,
     pub source_fingerprint: String,
     pub move_by: MoveIn,
+    pub size: Option<ImageSizeIn>,
+    pub effects: Option<super::rewrite::ImageEffects>,
+}
+
+pub struct SourcePaintSpec {
+    pub page_index: u32,
+    pub source_page_index: u32,
+    pub source_fingerprint: String,
+    pub artwork: Vec<super::native_paint::NativePaintEdit>,
+}
+
+pub fn paint_specs_of(doc: &EditDocumentIn) -> Vec<SourcePaintSpec> {
+    doc.objects.iter().filter_map(|obj| match obj {
+        EditObjectIn::SourcePaint { page_index, source_page_index, source_fingerprint, artwork, .. } =>
+            Some(SourcePaintSpec {
+                page_index: *page_index,
+                source_page_index: *source_page_index,
+                source_fingerprint: source_fingerprint.clone(),
+                artwork: artwork.clone(),
+            }),
+        _ => None,
+    }).collect()
 }
 
 pub struct PreparedTextEdits {
@@ -168,6 +190,8 @@ pub fn image_specs_of(doc: &EditDocumentIn) -> Vec<SourceImageSpec> {
                 locator,
                 source_fingerprint,
                 move_by,
+                size,
+                effects,
                 ..
             } => Some(SourceImageSpec {
                 page_index: *page_index,
@@ -175,6 +199,8 @@ pub fn image_specs_of(doc: &EditDocumentIn) -> Vec<SourceImageSpec> {
                 locator: locator.clone(),
                 source_fingerprint: source_fingerprint.clone(),
                 move_by: move_by.unwrap_or_default(),
+                size: *size,
+                effects: effects.clone(),
             }),
             _ => None,
         })
@@ -203,17 +229,19 @@ pub fn prepare_save(
 ) -> Result<Option<(Engines, PreparedTextEdits)>, AppError> {
     let specs = specs_of(doc);
     let images = image_specs_of(doc);
-    if specs.is_empty() && images.is_empty() {
+    let paint = paint_specs_of(doc);
+    if specs.is_empty() && images.is_empty() && paint.is_empty() {
         return Ok(None);
     }
     let engines = save_engines(qpdf, app)?;
     let mut progress = |step: &'static str| {
-        if let Some(app) = app {
+        // The layer-order preview needs the bundled engines, but isn't a Save job.
+        if let Some(app) = app.filter(|_| !job_id.is_empty()) {
             use tauri::Emitter;
             let _ = app.emit("job:update", JobUpdate::new(job_id, "running", step));
         }
     };
-    let prepared = prepare_sources(groups, &specs, &images, work, &engines, opts, &mut progress)?;
+    let prepared = prepare_sources(groups, &specs, &images, &paint, work, &engines, opts, &mut progress)?;
     Ok(Some((engines, prepared)))
 }
 
@@ -238,22 +266,34 @@ pub fn qpdf_joined_digest(doc: &Document, page_id: ObjectId) -> Option<ContentDi
 pub fn validate_specs(
     specs: &[SourceTextSpec],
     images: &[SourceImageSpec],
+    paint: &[SourcePaintSpec],
     redact_pages: &[u32],
 ) -> Result<(), AppError> {
-    check_specs(specs, images, redact_pages).map_err(save_failure)
+    check_specs(specs, images, paint, redact_pages).map_err(save_failure)
 }
 
 fn check_specs(
     specs: &[SourceTextSpec],
     images: &[SourceImageSpec],
+    paint: &[SourcePaintSpec],
     redact_pages: &[u32],
 ) -> Result<(), AppError> {
-    let total = specs.len().saturating_add(images.len());
+    let total = paint.iter().fold(specs.len().saturating_add(images.len()),
+        |n, s| n.saturating_add(s.artwork.len().max(1)));
     if total > EDITS_PER_SAVE_MAX {
         return Err(too_many_edits(total));
     }
     let redacted: HashSet<u32> = redact_pages.iter().copied().collect();
     let mut seen: HashSet<(u32, &str)> = HashSet::new();
+    let mut artwork_pages = HashSet::new();
+    for s in paint {
+        if redacted.contains(&s.page_index) {
+            return Err(redacted_page(s.page_index));
+        }
+        if s.artwork.is_empty() || !artwork_pages.insert(s.page_index) {
+            return Err(problem_error(EditProblemCode::EditConflict, s.page_index, "invalid artwork batch"));
+        }
+    }
     let mut seen_images: HashSet<(u32, &str)> = HashSet::new();
     for s in specs {
         if s.text.chars().count() > EDIT_TEXT_CHARS_MAX {
@@ -295,12 +335,13 @@ pub fn prepare_sources(
     groups: &[PageGroup],
     specs: &[SourceTextSpec],
     images: &[SourceImageSpec],
+    paint: &[SourcePaintSpec],
     work: &Path,
     engines: &Engines,
     opts: &RunOpts<'_>,
     progress: &mut dyn FnMut(&'static str),
 ) -> Result<PreparedTextEdits, AppError> {
-    if specs.is_empty() && images.is_empty() {
+    if specs.is_empty() && images.is_empty() && paint.is_empty() {
         return Ok(PreparedTextEdits {
             content_groups: groups.to_vec(),
             proofs: Vec::new(),
@@ -308,7 +349,7 @@ pub fn prepare_sources(
             verify_cap: 0,
         });
     }
-    prepare(groups, specs, images, work, engines, opts, progress).map_err(save_failure)
+    prepare(groups, specs, images, paint, work, engines, opts, progress).map_err(save_failure)
 }
 
 /// Phase B on the final staged file, then #34's expected digest of each edited page must equal
@@ -344,6 +385,7 @@ fn prepare(
     groups: &[PageGroup],
     specs: &[SourceTextSpec],
     images: &[SourceImageSpec],
+    paint: &[SourcePaintSpec],
     work: &Path,
     engines: &Engines,
     opts: &RunOpts<'_>,
@@ -351,7 +393,7 @@ fn prepare(
 ) -> Result<PreparedTextEdits, AppError> {
     progress(STEP_CHECKING);
     let dest = dest_pages(groups, engines, opts)?;
-    let sources = group_specs(groups, &dest, specs, images)?;
+    let sources = group_specs(groups, &dest, specs, images, paint)?;
     let mut substitutes: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut proofs = Vec::new();
     let mut warnings = Vec::new();
@@ -547,6 +589,7 @@ fn check_source(
     let stale = src.pages.values().any(|p| {
         p.text.iter().any(|s| s.source_fingerprint != fp)
             || p.images.iter().any(|s| s.source_fingerprint != fp)
+            || p.paint.is_some_and(|s| s.source_fingerprint != fp)
     });
     if stale {
         return Err(reasons::stale(name));
@@ -581,7 +624,7 @@ fn check_source(
 #[allow(clippy::too_many_arguments)]
 fn write_edited(
     i: usize,
-    ctx: SnapshotContext,
+    mut ctx: SnapshotContext,
     keep_ctx: bool,
     planned: &[PlannedPage],
     copy: &Path,
@@ -598,6 +641,8 @@ fn write_edited(
             updates.push(u);
         }
     }
+    let mut patch = super::image_resources::ResourcePatch::stage(&mut ctx,
+        planned.iter().map(|p| (p.plan.page_index, &p.plan)), copy, engines, opts)?;
     let before = graph_digest(ctx.doc(), &replaced, cancel_flag(opts)).map_err(|m| {
         problem_error(
             EditProblemCode::EditVerifyFailed,
@@ -607,9 +652,11 @@ fn write_edited(
     })?;
     let max_id = ctx.doc().max_id;
     drop(replaced);
+    let resources = std::mem::take(&mut patch.objects);
+    patch.restore(&mut ctx);
     let ctx = keep_ctx.then_some(ctx);
     let update = work.join(format!("text-{i}-update.json"));
-    write_update_json(&updates, max_id, &update)?;
+    write_update_with_resources(&updates, max_id, resources, &update)?;
     drop(updates);
     let edited = work.join(format!("text-{i}-edited.pdf"));
     apply_update(engines, copy, &update, &edited, benign, opts)?;
@@ -709,9 +756,12 @@ fn plan_pages(
             .map(|s| ImageEditIn {
                 locator: s.locator.clone(),
                 move_by: s.move_by,
+                size: s.size,
+                effects: s.effects.clone(),
             })
             .collect();
-        let outcome = plan_page_with_images(ctx, &model, &edits, &images)?;
+        let artwork = page.paint.map(|s| s.artwork.as_slice()).unwrap_or_default();
+        let outcome = plan_source_page(ctx, &model, &edits, &images, artwork)?;
         if let Some(p) = outcome.verdicts.iter().find_map(|v| v.problem.as_ref()) {
             let pctx = ProblemCtx {
                 page_number: Some(dest.saturating_add(1)),

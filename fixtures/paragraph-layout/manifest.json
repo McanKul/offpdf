@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "license": "MIT",
+  "coordinate_frame": "poppler-display-points-top-left",
+  "fixtures": [
+    {
+      "file": "single-column.pdf",
+      "page": 0,
+      "rotation": 0,
+      "display_size": [360, 480],
+      "ambiguous": false,
+      "reading_order": ["header", "body-a", "body-b", "footer"],
+      "lines": [
+        {"group": "header", "role": "header", "bbox": [33, 23, 86, 36], "text": "Field notes"},
+        {"group": "body-a", "role": "paragraph", "bbox": [33, 67, 212, 82], "text": "The stone path follows the river-"},
+        {"group": "body-a", "role": "paragraph", "bbox": [33, 83, 191, 98], "text": "bank toward a quiet garden."},
+        {"group": "body-b", "role": "paragraph", "bbox": [33, 124, 231, 139], "text": "A second trail crosses the meadow."},
+        {"group": "body-b", "role": "paragraph", "bbox": [33, 140, 207, 155], "text": "It returns to the wooden bridge."},
+        {"group": "footer", "role": "footer", "bbox": [33, 441, 128, 455], "text": "Synthetic page footer"}
+      ]
+    },
+    {
+      "file": "two-columns.pdf",
+      "page": 0,
+      "rotation": 0,
+      "display_size": [360, 480],
+      "ambiguous": false,
+      "reading_order": ["left", "right"],
+      "lines": [
+        {"group": "left", "role": "paragraph", "bbox": [33, 68, 164, 82], "text": "Map of the western trail"},
+        {"group": "left", "role": "paragraph", "bbox": [33, 83, 165, 97], "text": "The path crosses a field."},
+        {"group": "right", "role": "paragraph", "bbox": [190, 68, 323, 82], "text": "Notes for the eastern trail"},
+        {"group": "right", "role": "paragraph", "bbox": [190, 83, 323, 97], "text": "The path follows the wall."}
+      ]
+    },
+    {
+      "file": "list-mixed-fonts.pdf",
+      "page": 0,
+      "rotation": 0,
+      "display_size": [360, 480],
+      "ambiguous": false,
+      "reading_order": ["heading", "item-1", "item-2"],
+      "lines": [
+        {"group": "heading", "role": "heading", "bbox": [33, 47, 117, 66], "text": "Packing list"},
+        {"group": "item-1", "role": "list-item", "bbox": [33, 85, 204, 99], "text": "1. Carry a map in the top pocket."},
+        {"group": "item-1", "role": "list-item", "bbox": [46, 99, 144, 114], "text": "Keep it dry in rain."},
+        {"group": "item-2", "role": "list-item", "bbox": [33, 127, 124, 142], "text": "2. Bring a bottle."}
+      ]
+    },
+    {
+      "file": "rotated-ambiguous.pdf",
+      "page": 0,
+      "rotation": 90,
+      "display_size": [480, 360],
+      "ambiguous": true,
+      "reading_order": null,
+      "lines": [
+        {"group": "north", "role": "paragraph", "bbox": [335, 33, 351, 95], "text": "North note"},
+        {"group": "north", "role": "paragraph", "bbox": [319, 33, 335, 145], "text": "First line in this box."},
+        {"group": "south", "role": "paragraph", "bbox": [335, 193, 351, 257], "text": "South note"},
+        {"group": "south", "role": "paragraph", "bbox": [319, 193, 335, 306], "text": "First line in this box."}
+      ]
+    }
+  ]
+}

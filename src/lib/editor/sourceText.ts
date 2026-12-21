@@ -24,6 +24,7 @@
  * - `estimateCaretOffsets = [0, cumulative advances × k …]` (`chars + 1` entries).
  */
 
+import { normaliseMarks } from "./inlineStyle";
 import type {
   SourceTextStyle,
   TextEditIn,
@@ -180,15 +181,20 @@ function advances(run: TextRun, fonts: Map<string, TextFont>, text: string, styl
   const model = modelFor(run, style);
   const m = run.metrics;
   if (!model || !m) return chars(text).map(() => 0);
-  return chars(text).map((ch) => {
+  let cursor = 0;
+  const spans = style.spans ?? [];
+  return chars(text).map((ch, i) => {
+    while (spans[cursor]?.end <= i) ++cursor;
+    const mark = spans[cursor]?.start <= i ? spans[cursor] : undefined;
+    const tf = mark?.sizePt && m.effectiveSize ? m.tfSize * mark.sizePt / m.effectiveSize : model.tf;
     let advance: number;
     if (ch === " " && m.spaceMode === "kern") {
       advance = (-m.kernSpace / 1000) * model.tf;
     } else {
-      const hit = findGlyph(model.surface, fonts, ch);
+      const hit = findGlyph(mark?.fontKey ? [mark.fontKey] : model.surface, fonts, ch);
       const em = hit ? hit.width1000 / 1000 : MISSING_GLYPH_EM;
       const wordSpace = ch === " " && hit?.font.wordSpace ? m.wordSpacing : 0;
-      advance = em * model.tf + model.tc + wordSpace;
+      advance = em * tf + model.tc + wordSpace;
     }
     return finite(advance) ? Math.max(0, advance) * model.k : 0;
   });
@@ -225,6 +231,26 @@ export function estimateCaretOffsets(
   return out;
 }
 
+/** A native minimal rewrite keeps kerning only inside the untouched prefix
+ * and suffix. The new middle and both seams use normal font advances. */
+export function flowAdvances(run: TextRun, fonts: Map<string, TextFont>, text: string, style: SourceTextStyle) {
+  const next = chars(normaliseTyped(text)), old = chars(run.text), stops = run.caretOffsets;
+  const offsets = estimateCaretOffsets(run, fonts, text, style);
+  if (stops.length !== old.length + 1 || style.spans?.length || style.face || style.sizePt || style.letterSpacingPt != null)
+    return offsets;
+  if (run.text === text) return stops;
+  let left = 0, right = 0;
+  const length = Math.min(old.length, next.length);
+  while (left < length && old[left] === next[left]) left++;
+  while (right < length - left && old[old.length - right - 1] === next[next.length - right - 1]) right++;
+  const result = [0];
+  for (let i = 0; i < next.length; i++) {
+    const source = i + 1 < left ? i : i >= next.length - right ? old.length - next.length + i : -1;
+    result.push(result[i] + (source < 0 ? offsets[i + 1] - offsets[i] : stops[source + 1] - stops[source]));
+  }
+  return result;
+}
+
 function sameNumber(a: number, b: number): boolean {
   return Math.abs(a - b) <= STYLE_EPSILON;
 }
@@ -242,6 +268,17 @@ export function normaliseStyle(run: TextRun, style: SourceTextStyle): SourceText
   }
   if (finite(style.letterSpacingPt) && !(m && sameNumber(style.letterSpacingPt, m.letterSpacingPt))) {
     out.letterSpacingPt = style.letterSpacingPt;
+  }
+  if (style.turn) out.turn = style.turn;
+  if (finite(style.lineHeightPt)) out.lineHeightPt = style.lineHeightPt;
+  if (style.spans?.length) {
+    const surface = surfaceFor(run, out.face);
+    const spans = normaliseMarks(style.spans, {
+      sizePt: out.sizePt ?? m?.effectiveSize,
+      fill: out.fill ?? s?.fill ?? undefined,
+      fontKey: surface.length === 1 ? surface[0] : undefined,
+    }, STYLE_EPSILON);
+    if (spans.length) out.spans = spans;
   }
   return out;
 }

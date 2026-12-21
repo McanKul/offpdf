@@ -49,6 +49,27 @@ fn hello_other() -> Vec<u8> {
 }
 
 #[test]
+fn text_turns_reject_wrong_axes_even_for_a_single_glyph_at_the_correct_origin() {
+    let c = ctx(helvetica_page(b"BT /F1 24 Tf 200 300 Td (R) Tj ET"));
+    let m = model(&c, 0);
+    let mut e = edit(&m, "R", "R", style());
+    e.style.turn = Some(1);
+    let out = plan(&c, &m, &[e]);
+    let p = ok_plan(&out);
+    assert_eq!(verify(&c, &m, p), Ok(()));
+    let wrong = tampered(&m, p, |s| {
+        s.replacen("0 -1 1 0 200 300 Tm", "0 1 -1 0 200 300 Tm", 1)
+    });
+    assert!(matches!(
+        verify(&c, &m, &wrong),
+        Err(VerifyFailure::EditedMismatch {
+            what: "text axes",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn ver_01_honest_edits_pass() {
     for (pdf, old, new) in [
         (hello_other(), "Hello", "Help"),

@@ -63,6 +63,10 @@ export function displayBounds(rect: PdfRect, geometry: PageGeometry, objectRotat
   const y = Math.min(...ys);
   const w = Math.max(...xs) - x;
   const h = Math.max(...ys) - y;
+  return rotatedBounds({ x, y, w, h }, objectRotate);
+}
+
+export function rotatedBounds({ x, y, w, h }: PdfRect, objectRotate = 0): PdfRect {
   if (!Number.isFinite(objectRotate) || objectRotate % 180 === 0) return { x, y, w, h };
 
   const angle = (objectRotate * Math.PI) / 180;
@@ -108,7 +112,7 @@ function clampStart(size: number, limit: number, desired: number): number {
   return Math.min(limit - size, Math.max(0, desired));
 }
 
-function alignmentDelta(
+export function alignmentDelta(
   command: AlignCommand,
   target: PdfRect,
   bounds: PdfRect,

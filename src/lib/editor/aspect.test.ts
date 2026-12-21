@@ -56,6 +56,11 @@ describe("resizeCssRectLocked", () => {
     expect(next.y + next.h).toBeCloseTo(40);
     expect(next.w / next.h).toBeCloseTo(2);
   });
+
+  it("shrinks proportionally when only one axis is pulled inward", () => {
+    expect(resizeCssRectLocked(start, "se", -10, 0)).toEqual({ ...start, w: 32, h: 16 });
+    expect(resizeCssRectLocked(start, "nw", 0, 10)).toEqual({ x: 14, y: 22, w: 36, h: 18 });
+  });
 });
 
 describe("aspectLocked", () => {

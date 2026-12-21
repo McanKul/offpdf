@@ -2,7 +2,7 @@
 import { StrictMode, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { editsSignature, fontsByKey, makeSourceTextObject, type SourceTextObject } from "@/lib/editor";
+import { fontsByKey, makeSourceTextObject, type SourceTextObject } from "@/lib/editor";
 import { PROBLEM_COPY, UI } from "@/lib/editor/sourceTextCopy";
 import type { AppError, TextEditVerdict, TextFont, TextPreview, TextRun } from "@/lib/types";
 import type { PageLayout } from "../PageSurface";
@@ -289,7 +289,7 @@ describe("SourceTextEditor", () => {
       text: "Hello!",
       style: {},
     });
-    expect(props.seedPreview).toHaveBeenCalledWith(editsSignature([other, committed]), preview);
+    expect(props.seedPreview).toHaveBeenCalledWith([other, { ...committed, id: RUN.id }], preview);
     expect(props.onClose).toHaveBeenCalledWith({ focusRun: true, announce: "Change applied. 2.5 pt wider than before." });
   });
 

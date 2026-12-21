@@ -6,7 +6,9 @@
 //! back silently and is only used by the parity test GEO-11).
 
 use crate::pdf_engine::text_edit::fonts::number_of;
-use crate::pdf_engine::text_edit::limits::{AXIS_EPSILON_REL, PAGE_TREE_DEPTH_MAX, SHEAR_MAX};
+use crate::pdf_engine::text_edit::limits::{
+    AXIS_EPSILON_REL, PAGE_TREE_DEPTH_MAX, SHEAR_MAX, STATE_EPSILON,
+};
 use crate::pdf_engine::text_edit::reasons::TextReason;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::HashSet;
@@ -199,6 +201,8 @@ fn read_box(doc: &Document, obj: &Object) -> Option<[f64; 4]> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
     Upright,
+    /// A turned baseline with a perpendicular, non-reflected type axis.
+    Turned,
     ZeroSize,
     Rotated,
     Mirrored,
@@ -207,18 +211,31 @@ pub enum Orientation {
 
 /// §A.5 table for the composite `T = [Tfs·Th 0 0 Tfs 0 Ts] × Tm × CTM × R(rotate)`. `s` is the
 /// largest absolute linear coefficient (the spec's `max(|a|,|d|)` extended to `|b|`, `|c|` so that
-/// off-axis tolerances scale too); a rotation needs `a ≈ d` and `b ≈ −c` (signed).
+/// off-axis tolerances scale too). The looser table tolerances are for classifying refusals,
+/// not for proving the orthogonality of a rotated line.
 pub fn classify_orientation(t: &Matrix) -> Orientation {
     let [a, b, c, d, _, _] = *t;
     if ![a, b, c, d].iter().all(|v| v.is_finite()) {
         return Orientation::Skewed;
     }
     let s = a.abs().max(b.abs()).max(c.abs()).max(d.abs());
-    if (a * d - b * c).abs() < 1e-12 * (s * s).max(1.0) {
+    let det = a * d - b * c;
+    if !det.is_finite() || det.abs() < 1e-12 * (s * s).max(1.0) {
         return Orientation::ZeroSize;
     }
+    // The directional editor reconstructs "up" as (-dir.y, dir.x). Prove
+    // that independently of axis lengths: Tz and a nonuniform text matrix
+    // may scale them differently. A reflection or shear needs another basis.
+    if det > 0.0
+        && (a < 0.0 || b.abs() > STATE_EPSILON * a.abs())
+        && unit((a, b))
+            .zip(unit((c, d)))
+            .is_some_and(|(dir, up)| dot(dir, up).abs() <= STATE_EPSILON)
+    {
+        return Orientation::Turned;
+    }
     let tol = AXIS_EPSILON_REL * s;
-    if b.abs() <= tol && c.abs() <= SHEAR_MAX * d.abs() && a > 0.0 && d > 0.0 {
+    if det > 0.0 && b.abs() <= tol && c.abs() <= SHEAR_MAX * d.abs() && a > 0.0 && d > 0.0 {
         return Orientation::Upright;
     }
     if b.abs() <= tol && c.abs() <= tol {

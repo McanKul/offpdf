@@ -13,6 +13,7 @@ import type { DiskSpaceInfo } from "@/lib/types";
 export function useDiskGuard(): {
   ensure: (dir: string, requiredBytes: number) => Promise<boolean>;
   modal: ReactElement;
+  isOpen: boolean;
 } {
   const [info, setInfo] = useState<DiskSpaceInfo | null>(null);
   const resolverRef = useRef<((v: boolean) => void) | undefined>(undefined);
@@ -69,5 +70,5 @@ export function useDiskGuard(): {
     </Modal>
   );
 
-  return { ensure, modal };
+  return { ensure, modal, isOpen: !!info };
 }

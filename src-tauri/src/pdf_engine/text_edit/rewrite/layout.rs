@@ -8,7 +8,10 @@ use super::masks::{stroke_pad, MaskFonts};
 use super::{problem, NewUnit, StyleTarget};
 use crate::pdf_engine::text_edit::encode::num;
 use crate::pdf_engine::text_edit::fonts::{Code, FontModel, TypingSurface};
-use crate::pdf_engine::text_edit::geometry::{bbox_of, contains, intersect, Matrix};
+use crate::pdf_engine::text_edit::geometry::{
+    apply_linear, bbox_of, classify_orientation, contains, display_rotation, intersect, mul,
+    Matrix, Orientation,
+};
 use crate::pdf_engine::text_edit::lexer::Span;
 use crate::pdf_engine::text_edit::limits::{
     CLIP_CONTAIN_TOL_PT, COLUMN_GAP_EM, DRIFT_TOLERANCE_PT, F32_DRIFT_GUARD_PT, NEGLIGIBLE_KERN,
@@ -70,8 +73,9 @@ pub(crate) struct Laid {
     pub suffix_glyphs: usize,
     /// The requested user-space displacement (zero when the line is not moved).
     pub move_user: (f64, f64),
-    /// The same displacement in text space (added to the show op's `Tm` translation).
-    pub move_text: (f64, f64),
+    /// Local text matrix for the placed show. The original line matrix and
+    /// pen are restored separately, even when only the axes have changed.
+    pub placed_tm: Matrix,
     pub shift_user: (f64, f64),
     pub unshifted_from: Option<usize>,
     pub delta_pt: f64,
@@ -248,6 +252,36 @@ fn text_delta(m: &Matrix, d: (f64, f64)) -> Option<(f64, f64)> {
     (tx.is_finite() && ty.is_finite()).then_some((tx, ty))
 }
 
+/// The PDF applies Tm before the CTM. Rotate each Tm axis in page space
+/// and solve for its local coordinates. Ts moves the visible baseline along
+/// the second axis, so compensate its turn to preserve the requested pivot.
+fn placed_matrix(
+    primary: &ShowRecord,
+    move_user: (f64, f64),
+    turn: u8,
+) -> Result<Matrix, EditProblem> {
+    let ctm = &primary.before.ctm;
+    let mut tm = primary.tm_before;
+    let local = |d| {
+        text_delta(ctm, d)
+            .ok_or_else(|| problem(P::EditVerifyFailed, "the text placement cannot be inverted"))
+    };
+    if turn != 0 {
+        let axes = mul(&mul(&tm, ctm), &display_rotation(i64::from(turn) * 90));
+        (tm[0], tm[1]) = local((axes[0], axes[1]))?;
+        (tm[2], tm[3]) = local((axes[2], axes[3]))?;
+        let rise = primary.before.text.ts;
+        tm[4] += rise * (primary.tm_before[2] - tm[2]);
+        tm[5] += rise * (primary.tm_before[3] - tm[3]);
+    }
+    if move_user != (0.0, 0.0) {
+        let (x, y) = local(move_user)?;
+        tm[4] += x;
+        tm[5] += y;
+    }
+    Ok(tm)
+}
+
 /// The glyph-space → user linear map of `rec` scaled to size `tf`.
 fn scaled_linear(rec: &ShowRecord, tf: f64) -> Matrix {
     let t = rec.text_to_user;
@@ -409,23 +443,13 @@ pub(super) fn lay_out(
             absorbed_numbers.push(Some(s));
         }
     }
-    // Glyph expectations. A move shifts every new glyph origin (and the `Tm` written for the
-    // show op) by the requested user-space delta. A `Tm` translation is in text space before the
-    // CTM, not in glyph space, so only the CTM maps it to user space; `Tfs` and `Tm`'s linear
-    // part must not scale it. This also keeps a size change and a move in one edit exact.
-    let l_new = scaled_linear(primary, tf);
-    let move_text = if move_user == (0.0, 0.0) {
-        (0.0, 0.0)
-    } else {
-        text_delta(&primary.before.ctm, move_user).ok_or_else(|| {
-            problem(
-                P::EditVerifyFailed,
-                "the page CTM is not invertible for a move",
-            )
-        })?
-    };
+    // Derive the expected glyph positions, ink and masks in page space,
+    // independently of the local matrix that will be written to the stream.
+    let rotation = display_rotation(i64::from(target.turn) * 90);
+    let l_new = mul(&scaled_linear(primary, tf), &rotation);
+    let placed_tm = placed_matrix(primary, move_user, target.turn)?;
     let origin = (run.origin.0 + move_user.0, run.origin.1 + move_user.1);
-    let step = (run.dir.0 * ttux, run.dir.1 * ttux);
+    let step = apply_linear(&rotation, run.dir.0 * ttux, run.dir.1 * ttux);
     let mut glyph_origins = Vec::new();
     let mut prefix_glyphs = 0usize;
     let mut suffix_glyphs = 0usize;
@@ -476,10 +500,12 @@ pub(super) fn lay_out(
                     if let Some((_, member, gi)) = kept {
                         if let Some(g) = record(model, run, *member).and_then(|r| r.glyphs.get(*gi))
                         {
-                            shift_user = Some((
-                                o.0 - move_user.0 - g.origin.0,
-                                o.1 - move_user.1 - g.origin.1,
-                            ));
+                            let (dx, dy) = apply_linear(
+                                &rotation,
+                                g.origin.0 - run.origin.0,
+                                g.origin.1 - run.origin.1,
+                            );
+                            shift_user = Some((o.0 - origin.0 - dx, o.1 - origin.1 - dy));
                         }
                     }
                 }
@@ -522,7 +548,15 @@ pub(super) fn lay_out(
     let new_rect = [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]];
     // A moved line must stay on the visible page and inside its rectangular clip. Its ink box is
     // checked in 2D, which covers both the move and any text growth in the same edit.
-    if move_user != (0.0, 0.0) {
+    // A reopened turned run no longer has a turn in its edit payload. Check
+    // the full box anyway: changing size can now grow across a side clip.
+    let placed = target.turn != 0
+        || move_user != (0.0, 0.0)
+        || classify_orientation(&mul(
+            &primary.text_to_user,
+            &display_rotation(model.walk.geometry.rotate),
+        )) == Orientation::Turned;
+    if placed {
         let visible = model.walk.geometry.visible;
         let clip = match &primary.before.clip {
             ClipState::None => None,
@@ -553,9 +587,7 @@ pub(super) fn lay_out(
     }
     // Fit (§A.8). A moved line's 2D box is authoritative; the old origin's extent limit would
     // wrongly refuse a line moved left (and miss one moved right).
-    if move_user == (0.0, 0.0)
-        && new_extent > run.visible_extent.max(run.original_extent) + DRIFT_TOLERANCE_PT
-    {
+    if !placed && new_extent > run.visible_extent.max(run.original_extent) + DRIFT_TOLERANCE_PT {
         return Err(problem(
             P::TextOutsideVisibleArea,
             format!(
@@ -591,7 +623,7 @@ pub(super) fn lay_out(
         prefix_glyphs,
         suffix_glyphs,
         move_user,
-        move_text,
+        placed_tm,
         shift_user: shift_user.unwrap_or((0.0, 0.0)),
         unshifted_from,
         delta_pt: new_extent - run.original_extent,
