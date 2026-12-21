@@ -35,7 +35,9 @@
 //! Edit text (`commands::text_edit`, state `text_edit::cache::TextEditCache`):
 //!   - `open_text_source(input_path) -> TextSourceDto`
 //!   - `inspect_text_page(input_path, fingerprint, page_index) -> PageTextDto`
+//!   - `copy_pdf_picture(input_path, fingerprint, page_index, locator) -> String`
 //!   - `preview_text_edits(input_path, fingerprint, page_index, edits) -> TextPreviewDto`
+//!   - `preview_layer_order(path, page_index, fingerprint, document) -> String` (one page, base64)
 //!   - `release_text_source(input_path) -> ()`
 //!
 //! Local model setup (`commands::ai`) — paths in, never file bytes:
@@ -105,6 +107,7 @@ pub fn run() {
         .manage(crate::pdf_engine::text_edit::cache::TextEditCache::default())
         // In-process Fake + selected checksum. Store on disk is the source of truth.
         .manage(Arc::new(AiSession::new()))
+        .manage(commands::layer_order::LayerPreviews::default())
         .invoke_handler(tauri::generate_handler![
             // files / system
             commands::files::pick_pdf_files,
@@ -177,12 +180,28 @@ pub fn run() {
             commands::render::write_pdf_meta,
             commands::render::export_pdf_text,
             // edit text (in-place changes of existing text; Save is edit_pdf_overlays)
+            commands::text_edit::list_device_fonts,
+            commands::text_edit::device_font_metrics,
             commands::text_edit::open_text_source,
             commands::text_edit::inspect_text_page,
+            commands::text_edit::copy_pdf_picture,
+            pdf_engine::edit_overlay::measure_copied_text,
             commands::text_edit::preview_text_edits,
+            commands::layer_order::preview_layer_order,
             commands::text_edit::release_text_source,
         ])
         .setup(|app| {
+            #[cfg(desktop)]
+            {
+                use tauri::Manager;
+                #[cfg(windows)]
+                let fonts = app.path().local_data_dir().map(|p| p.join("Microsoft/Windows/Fonts"));
+                #[cfg(not(windows))]
+                let fonts = app.path().font_dir();
+                if let Ok(dir) = fonts {
+                    pdf_engine::text_edit::device_fonts::register_user_fonts(dir);
+                }
+            }
             os_open::enqueue_cold_start_argv(app.handle());
             // No Edit text source is open yet: copies left by a crash are deleted.
             if let Ok(root) = utils::temp::root(app.handle()) {
@@ -203,6 +222,13 @@ pub fn run() {
                         .filter_map(|url| os_open::parse_opened_token(url.as_str()))
                         .collect();
                     os_open::enqueue_opened_paths(app, paths);
+                }
+                // Nothing stays open after exit: drop Edit text copies, including
+                // pictures copied out of a PDF, instead of waiting for the next launch.
+                tauri::RunEvent::Exit => {
+                    if let Ok(root) = utils::temp::root(app) {
+                        pdf_engine::text_edit::cache::clear_stale_folders(&root);
+                    }
                 }
                 _ => {}
             }

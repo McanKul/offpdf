@@ -40,6 +40,13 @@ pub(super) fn resolve<'m>(
         ));
     }
     if let Some(reason) = run.reason {
+        if run.move_only(&model.walk)
+            && edit.text == run.text
+            && edit.style == SourceTextStyleIn::default()
+            && edit.move_by.is_some_and(|m| !m.is_zero())
+        {
+            return Ok(run);
+        }
         let mut p = problem(P::TextEditRefused, "line refused");
         p.reason = Some(reason);
         return Err(p);
@@ -74,6 +81,29 @@ pub(crate) fn parse_hex(s: &str) -> Option<[u8; 3]> {
 
 /// Step 2 (style half): malformed values are a malformed request (`BAD_EDIT`).
 pub(super) fn validate_style(style: &SourceTextStyleIn) -> Result<(), AppError> {
+    if style.turn.is_some_and(|turn| turn > 3) {
+        return Err(bad_edit("invalid text rotation"));
+    }
+    if style.spans.len() > 64 {
+        return Err(bad_edit("too many inline styles"));
+    }
+    let mut end = 0;
+    for span in &style.spans {
+        if span.start < end || span.end <= span.start || span.end > EDIT_TEXT_CHARS_MAX
+            || span.size_pt.is_some_and(|n| !n.is_finite() || !(SIZE_MIN_PT..=SIZE_MAX_PT).contains(&n))
+            || span.fill.as_ref().is_some_and(|f| parse_hex(f).is_none())
+            || span.font_key.as_ref().is_some_and(|k| k.is_empty() || k.len() > 40)
+            || (span.size_pt.is_none() && span.fill.is_none() && span.font_key.is_none())
+        {
+            return Err(bad_edit("invalid inline text style"));
+        }
+        end = span.end;
+    }
+    if let Some(v) = style.line_height_pt {
+        if !v.is_finite() || !(1.0..=720.0).contains(&v) {
+            return Err(bad_edit("lineHeightPt outside 1–720"));
+        }
+    }
     if let Some(v) = style.size_pt {
         if !v.is_finite() || !(SIZE_MIN_PT..=SIZE_MAX_PT).contains(&v) {
             return Err(bad_edit(&format!("sizePt {v} outside 4–144")));
@@ -129,10 +159,13 @@ pub(super) fn normalise(run: &TextRun, style: &SourceTextStyleIn) -> SourceTextS
         .letter_spacing_pt
         .filter(|v| (v - current).abs() > STYLE_EPSILON);
     SourceTextStyleIn {
+        turn: style.turn.filter(|turn| *turn != 0),
         size_pt,
         face,
         fill,
         letter_spacing_pt,
+        line_height_pt: style.line_height_pt,
+        spans: style.spans.clone(),
     }
 }
 
@@ -257,6 +290,7 @@ pub(super) fn targets(
         None => None,
     };
     Ok(StyleTarget {
+        turn: wanted.turn.unwrap_or_default(),
         tfs,
         tfs_token,
         tc,
@@ -267,6 +301,7 @@ pub(super) fn targets(
         size_changed,
         tc_changed,
         face: wanted.face,
+        requested_font: None,
         effective_size,
     })
 }

@@ -82,6 +82,7 @@ export interface EditorToolbarProps {
     onRedo: () => void;
     canCopy: boolean;
     onCopy: () => void;
+    onDuplicate: () => void;
     canPaste: boolean;
     onPaste: () => void;
   };
@@ -130,6 +131,10 @@ export function EditorToolbar(props: EditorToolbarProps) {
         </Button>
         <Button size="sm" variant="ghost" onClick={history.onPaste} disabled={!history.canPaste} title="Paste (Ctrl/Cmd+V)" aria-label="Paste">
           <Icon name="clipboard" size={15} />
+        </Button>
+        <Button size="sm" variant="ghost" onClick={history.onDuplicate} disabled={!history.canCopy}
+          title="Duplicate (Ctrl/Cmd+D)" aria-label="Duplicate" aria-keyshortcuts="Control+D Meta+D">
+          Duplicate
         </Button>
         <span className="pdf-editor__sep" />
         <span className="pdf-editor__toolgroup" role="group" aria-label="Align selected objects">

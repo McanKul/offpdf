@@ -44,33 +44,16 @@ export function resizeCssRectLocked(
   dx: number,
   dy: number,
 ): CssRect {
-  const ratio = start.w / Math.max(start.h, 1e-6);
-  let growW = 0;
-  let growH = 0;
-  switch (handle) {
-    case "se":
-      growW = dx;
-      growH = dy;
-      break;
-    case "sw":
-      growW = -dx;
-      growH = dy;
-      break;
-    case "ne":
-      growW = dx;
-      growH = -dy;
-      break;
-    case "nw":
-      growW = -dx;
-      growH = -dy;
-      break;
-  }
-  let w = Math.max(1, start.w + growW);
-  let h = Math.max(1, start.h + growH);
-  if (w / h > ratio) h = w / ratio;
-  else w = h * ratio;
-  w = Math.max(1, w);
-  h = Math.max(1, h);
+  // Project onto the diagonal. Taking the larger scale would prevent a
+  // horizontal-only (or vertical-only) inward drag from shrinking the object.
+  const growW = handle.endsWith("w") ? -dx : dx;
+  const growH = handle.startsWith("n") ? -dy : dy;
+  const width = Math.max(1e-6, start.w);
+  const height = Math.max(1e-6, start.h);
+  const factor = Math.max(1 / Math.min(width, height),
+    1 + (growW * width + growH * height) / (width * width + height * height));
+  const w = width * factor;
+  const h = height * factor;
   switch (handle) {
     case "se":
       return { x: start.x, y: start.y, w, h };

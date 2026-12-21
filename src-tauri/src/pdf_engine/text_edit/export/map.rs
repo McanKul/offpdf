@@ -8,7 +8,7 @@ use crate::pdf_engine::edit_overlay::expand_page_spec;
 use crate::pdf_engine::text_edit::cache::file_name;
 use crate::pdf_engine::text_edit::context::invalid_page;
 use crate::pdf_engine::text_edit::engines::{run_tool, Engines, RunOpts};
-use crate::pdf_engine::text_edit::export::{SourceImageSpec, SourceTextSpec};
+use crate::pdf_engine::text_edit::export::{SourceImageSpec, SourcePaintSpec, SourceTextSpec};
 use crate::pdf_engine::text_edit::reasons;
 use crate::pdf_engine::text_edit::snapshot::read_snapshot;
 use std::collections::{BTreeMap, HashMap};
@@ -88,6 +88,7 @@ pub(super) struct PageEdits<'a> {
     pub dest: u32,
     pub text: Vec<&'a SourceTextSpec>,
     pub images: Vec<&'a SourceImageSpec>,
+    pub paint: Option<&'a SourcePaintSpec>,
 }
 
 /// An edited source: the group path, and per edited source page its destination and edits.
@@ -146,6 +147,7 @@ pub(super) fn group_specs<'a>(
     dest: &[DestPage],
     specs: &'a [SourceTextSpec],
     images: &'a [SourceImageSpec],
+    paint: &'a [SourcePaintSpec],
 ) -> Result<Vec<SourceEdits<'a>>, AppError> {
     let mut listed: HashMap<(&Path, u32), usize> = HashMap::new();
     for d in dest {
@@ -168,6 +170,7 @@ pub(super) fn group_specs<'a>(
                     dest: s.page_index,
                     text: Vec::new(),
                     images: Vec::new(),
+                    paint: None,
                 })
                 .text
                 .push(s);
@@ -189,9 +192,19 @@ pub(super) fn group_specs<'a>(
                     dest: s.page_index,
                     text: Vec::new(),
                     images: Vec::new(),
+                    paint: None,
                 })
                 .images
                 .push(s);
+        }
+    }
+    for s in paint {
+        let pos = source_for(groups, dest, &listed, &mut sources, s.page_index, s.source_page_index)?;
+        let page = sources[pos].pages.entry(s.source_page_index).or_insert_with(|| PageEdits {
+            dest: s.page_index, text: Vec::new(), images: Vec::new(), paint: None,
+        });
+        if page.paint.replace(s).is_some() {
+            return Err(super::super::rewrite::bad_edit("duplicate artwork batch"));
         }
     }
     Ok(sources)

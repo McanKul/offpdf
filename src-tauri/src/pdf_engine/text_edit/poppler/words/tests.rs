@@ -3,6 +3,22 @@
 
 use super::{classify, glyphs_in, joined_with_edit, Edge, FrameGlyph, Word};
 
+#[test]
+fn a_reflow_may_relocate_a_word_but_cannot_leave_an_extra_copy() {
+    let before = vec!["The".to_string(), "garden".to_string()];
+    let after = vec!["The".to_string(), "river".to_string()];
+    let peers = [("A path", "The river")];
+    let check = |out: &[String], other: &[(&str, &str)]| {
+        super::removed_words_gone("The garden", "meadow", &before, out, other)
+    };
+    assert!(check(&after, &peers).is_ok());
+    assert!(check(&after, &[]).is_err());
+    assert!(check(&after, &[("The path", "The river")]).is_err());
+    let mut duplicate = after;
+    duplicate.push("The".to_string());
+    assert!(check(&duplicate, &peers).is_err());
+}
+
 fn w(text: &str, x0: f64, x1: f64) -> Word {
     Word {
         text: text.into(),

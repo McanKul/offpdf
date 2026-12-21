@@ -13,11 +13,34 @@ import {
   pdfToViewport,
   type ClosedShapeKind,
   type EditObject,
+  type ImageObject,
   type ResizeHandle,
   type ViewportMapping,
 } from "@/lib/editor";
 
+import { vectorD } from "@/lib/editor/vectorPath";
+
 type Handle = ResizeHandle;
+
+/** Work in the oriented unit square. A nested viewport clips the bitmap without
+ * allocating a new image on every drag or re-encoding pixels for the preview. */
+function PicturePixels({ obj, css }: {
+  obj: ImageObject; css: { x: number; y: number; w: number; h: number };
+}) {
+  const { crop, turn = 0, flipX, flipY } = obj.effects ?? {};
+  const region = crop ?? { x: 0, y: 0, w: 1, h: 1 };
+  if (!obj.sha256 && !obj.effects) {
+    return <image href={obj.previewUrl} x={css.x} y={css.y} width={css.w} height={css.h}
+      preserveAspectRatio={obj.keepAspect === false ? "none" : "xMidYMid meet"} />;
+  }
+  return (
+    <svg x={css.x} y={css.y} width={css.w} height={css.h} overflow="hidden"
+      viewBox={[region.x, region.y, region.w, region.h].join(" ")} preserveAspectRatio="none">
+      <image href={obj.previewUrl} width="1" height="1" preserveAspectRatio="none"
+        transform={`translate(.5 .5) scale(${flipX ? -1 : 1} ${flipY ? -1 : 1}) rotate(${turn * 90}) translate(-.5 -.5)`} />
+    </svg>
+  );
+}
 
 export function ClosedShapeSvg({
   kind,
@@ -70,6 +93,7 @@ export function ClosedShapeSvg({
 
 export function ObjectShape({
   obj,
+  baked,
   mapping,
   selected,
   selectedCount,
@@ -79,6 +103,7 @@ export function ObjectShape({
   onPointerDownRotate,
 }: {
   obj: EditObject;
+  baked?: boolean;
   mapping: ViewportMapping;
   selected: boolean;
   selectedCount: number;
@@ -92,6 +117,7 @@ export function ObjectShape({
   const rot = obj.objectRotate ?? 0;
   const mid = cssCenter(css);
 
+  const zoom = mapping.cssHeight / Math.max(displayedSize(mapping.geometry).h, 1);
   const moveCursor = interactive && !obj.locked ? "move" : undefined;
 
   return (
@@ -99,7 +125,21 @@ export function ObjectShape({
       transform={rot ? `rotate(${rot} ${mid.x} ${mid.y})` : undefined}
       style={{ pointerEvents: interactive ? "auto" : "none" }}
     >
-      <g opacity={opacity}>
+      <g opacity={baked ? 0 : opacity}>
+      {obj.kind === "vector" && (
+        <path
+          d={vectorD(obj.path, css)}
+          fill={obj.fill ?? "none"} fillRule={obj.path.evenOdd ? "evenodd" : "nonzero"}
+          stroke={obj.stroke ?? "none"} strokeWidth={(obj.strokeWidth ?? 1) * zoom}
+          strokeLinecap={(["butt", "round", "square"] as const)[obj.path.lineCap ?? 0]}
+          strokeLinejoin={(["miter", "round", "bevel"] as const)[obj.path.lineJoin ?? 0]}
+          strokeMiterlimit={obj.path.miterLimit ?? 10}
+          strokeDasharray={obj.path.dash?.map((n) => n * zoom).join(" ") || undefined}
+          strokeDashoffset={(obj.path.dashOffset ?? 0) * zoom}
+          style={{ cursor: moveCursor }}
+          onPointerDown={interactive ? (e) => onPointerDownObject(e, obj) : undefined}
+        />
+      )}
       {isClosedShapeObject(obj) && (
         <ClosedShapeSvg
           kind={obj.kind}
@@ -123,12 +163,12 @@ export function ObjectShape({
             stroke="transparent"
             strokeWidth={1}
           />
-          <foreignObject x={css.x} y={css.y} width={Math.max(css.w, 8)} height={Math.max(css.h, 8)}>
+          <foreignObject x={css.x} y={css.y} width={Math.max(css.w, 1)} height={Math.max(css.h, 1)}>
             <div
               className="pdf-editor__text-preview"
               style={{
                 color: obj.color ?? "#111827",
-                fontSize: Math.max(8, obj.fontSize * (mapping.cssHeight / Math.max(displayedSize(mapping.geometry).h, 1))),
+                fontSize: obj.fontSize * zoom,
                 textAlign: obj.align ?? "left",
               }}
             >
@@ -140,14 +180,7 @@ export function ObjectShape({
       {obj.kind === "image" && (
         <g style={{ cursor: moveCursor }} onPointerDown={interactive ? (e) => onPointerDownObject(e, obj) : undefined}>
           {obj.previewUrl ? (
-            <image
-              href={obj.previewUrl}
-              x={css.x}
-              y={css.y}
-              width={Math.max(css.w, 1)}
-              height={Math.max(css.h, 1)}
-              preserveAspectRatio={obj.keepAspect === false ? "none" : "xMidYMid meet"}
-            />
+            <PicturePixels obj={obj} css={css} />
           ) : (
             <rect x={css.x} y={css.y} width={Math.max(css.w, 1)} height={Math.max(css.h, 1)} fill="#e5e7eb" stroke="#9ca3af" />
           )}

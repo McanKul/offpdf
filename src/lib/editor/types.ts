@@ -7,7 +7,7 @@
  * See EDIT_MODEL.md for the full contract.
  */
 
-import type { SourceTextStyle, TextVec } from "../types";
+import type { ImageEffects, SourceTextStyle, TextVec } from "../types";
 
 /** Axis-aligned box in unrotated PDF user space (points). `geometry.box` is the
  * pdf.js visible window and the export mapping window. */
@@ -46,6 +46,7 @@ export interface Point {
 }
 
 export type EditObjectKind =
+  | "vector"
   | "rect"
   | "roundRect"
   | "ellipse"
@@ -66,7 +67,8 @@ export type EditObjectKind =
   | "markupInk"
   | "redact"
   | "sourceText"
-  | "sourceImage";
+  | "sourceImage"
+  | "sourcePaint";
 
 export type ClosedShapeKind =
   | "rect"
@@ -117,6 +119,14 @@ export function isMarkupObject(
 
 export type TextAlign = "left" | "center" | "right";
 
+/** Local placement of an added layer in a specific source page's paint
+ * sequence. An absent slot paints in the ordinary foreground stream. */
+export interface LayerSlot {
+  sourceFingerprint: string;
+  sourcePageIndex: number;
+  below: number;
+}
+
 export interface EditObjectBase {
   id: string;
   kind: EditObjectKind;
@@ -128,6 +138,7 @@ export interface EditObjectBase {
   locked?: boolean;
   /** When true, resize and W×H edits keep the current width/height ratio. */
   keepAspect?: boolean;
+  layerSlot?: LayerSlot;
 }
 
 export interface ShapeStyle {
@@ -135,6 +146,23 @@ export interface ShapeStyle {
   stroke?: string;
   strokeWidth?: number;
   opacity?: number;
+}
+
+/** Normalized top-left coordinates, not executable SVG or PDF strings.
+ * Operations: move (0), line (1), cubic curve (2), close (3). */
+export interface VectorPath {
+  commands: number[][];
+  evenOdd?: boolean;
+  lineCap?: number;
+  lineJoin?: number;
+  miterLimit?: number;
+  dash?: number[];
+  dashOffset?: number;
+}
+
+export interface VectorObject extends EditObjectBase, ShapeStyle {
+  kind: "vector";
+  path: VectorPath;
 }
 
 export interface RectObject extends EditObjectBase, ShapeStyle {
@@ -182,6 +210,10 @@ export interface ImageObject extends EditObjectBase {
   kind: "image";
   /** Absolute filesystem path. Export reads this; bytes stay out of React. */
   path: string;
+  /** Pin the pixels selected by the user, even when the path is reused. */
+  sha256?: string;
+  /** Applied in the displayed frame, before the independent free rotation. */
+  effects?: Pick<ImageEffects, "turn" | "flipX" | "flipY" | "crop">;
   opacity?: number;
   /** Session-only preview data URL; stripped before IPC. */
   previewUrl?: string;
@@ -277,11 +309,16 @@ export interface SourceTextObject extends EditObjectBase {
   style: SourceTextStyle;
   /** Unrotated user-space displacement from the original line, omitted when it stays put. */
   move?: TextVec;
+  /** Editor-only: the part of move due to paragraph leading, not a user's drag.
+   * Save flattens the displacement into move; no editor metadata goes into a PDF. */
+  lineOffset?: TextVec;
+  /** Portion of the baseline displacement/leading due to large inline type. */
+  autoDropPt?: number;
+  autoLeadingPt?: number;
 }
 
 /**
- * A move of an image already painted by the PDF (issue #129). Not an overlay: Save rewrites the
- * page's own content stream. One object per `(pageIndex, locator)`; only `rect`/`move` change.
+ * An edit to one occurrence of an existing image, not to every use of its resource.
  */
 export interface SourceImageObject extends EditObjectBase {
   kind: "sourceImage";
@@ -292,9 +329,22 @@ export interface SourceImageObject extends EditObjectBase {
   sourcePageIndex: number;
   /** Unrotated user-space displacement from the source position, omitted when it stays put. */
   move?: TextVec;
+  /** Absolute size in PDF points, omitted for a translation alone. */
+  size?: Pick<PdfRect, "w" | "h">;
+  effects?: ImageEffects;
+}
+
+/** Verified edits to a page program. Never draw this record as a stamp. */
+export interface SourcePaintObject extends EditObjectBase {
+  kind: "sourcePaint";
+  locked: true;
+  sourceFingerprint: string;
+  sourcePageIndex: number;
+  artwork: import("./nativePaint").NativePaintEdit[];
 }
 
 export type EditObject =
+  | VectorObject
   | RectObject
   | RoundRectObject
   | EllipseObject
@@ -315,7 +365,8 @@ export type EditObject =
   | MarkupInkObject
   | RedactObject
   | SourceTextObject
-  | SourceImageObject;
+  | SourceImageObject
+  | SourcePaintObject;
 
 /** Bounds of a line segment. */
 export function lineBounds(x1: number, y1: number, x2: number, y2: number): PdfRect {
@@ -350,9 +401,44 @@ export function mapPointsToRect(points: Point[], from: PdfRect, to: PdfRect): Po
   }));
 }
 
+/** Editor-only membership. These are stable source line/occurrence and overlay keys,
+ * not PDF optional content groups. Export writes the verified positions, not this UI state. */
+export interface CanvasGroup {
+  id: string;
+  name?: string;
+  pageIndex: number;
+  members: string[];
+}
+
+/** Local layout, recorded even when resizing did not change a line break.
+ * Source run IDs already include the fingerprint and source page. */
+export interface ParagraphFrame {
+  pageIndex: number;
+  members: string[];
+  width: number;
+}
+export type FrameChange = { members: string[]; width?: number };
+
 export interface EditDocument {
   version: 1;
   objects: EditObject[];
+  selectedIds: string[];
+  groups?: CanvasGroup[];
+  frames?: ParagraphFrame[];
+}
+
+/** Emitted only at the native boundary; never an editable or selectable object. */
+export interface LayerOrderRecord {
+  kind: "layerOrder";
+  pageIndex: number;
+  sourceFingerprint: string;
+  sourcePageIndex: number;
+  slots: number[];
+}
+
+export interface ExportDocument {
+  version: 1;
+  objects: (EditObject | LayerOrderRecord)[];
   selectedIds: string[];
 }
 

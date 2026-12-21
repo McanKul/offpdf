@@ -257,6 +257,8 @@ impl GsEffects {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkedEntry {
     pub tag: Bytes,
+    /// A resource name, not an object id: stable when qpdf renumbers the groups.
+    pub oc_key: Option<Bytes>,
     pub mcid: Option<i64>,
     pub actual_text: bool,
     pub oc: Option<OcState>,

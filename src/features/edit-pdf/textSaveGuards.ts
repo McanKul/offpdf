@@ -5,7 +5,7 @@
  * same page, edited page listed twice.
  */
 
-import type { EditObject, SourceImageObject, SourceTextObject } from "@/lib/editor";
+import type { EditObject } from "@/lib/editor";
 import { FILE_ERROR_COPY, SAVE_GUARD_COPY, fillCopy } from "@/lib/editor/sourceTextCopy";
 import type { PageRef } from "@/lib/types";
 import type { TextSourceState } from "./useTextSources";
@@ -23,13 +23,16 @@ export interface TextSaveGuardResult {
 
 const UNKNOWN_FILE = "this PDF";
 
-/** A change written into the source before assembly: a text change or an image move. */
-type SourceChange = SourceTextObject | SourceImageObject;
+/** Both native edits and a position between native drawing operations are source-bound. */
+type SourceChange = { pageIndex: number; sourcePageIndex: number; sourceFingerprint: string };
 
 function sourceChanges(objects: EditObject[]): SourceChange[] {
-  return objects.filter(
-    (o): o is SourceChange => o.kind === "sourceText" || o.kind === "sourceImage",
-  );
+  const edits: SourceChange[] = [];
+  for (const o of objects) {
+    if (o.kind === "sourceText" || o.kind === "sourceImage" || o.kind === "sourcePaint") edits.push(o);
+    else if (o.layerSlot) edits.push({ pageIndex: o.pageIndex, ...o.layerSlot });
+  }
+  return edits;
 }
 
 function rowWithSuggestion(code: string, vars: Record<string, string | number>): TextSaveGuardResult {
@@ -99,6 +102,7 @@ export function textSaveGuard(input: TextSaveGuardInput): TextSaveGuardResult | 
 
 /** The open line edit of the Edit text layer (SourceTextMode's guard), seen from Save. */
 export interface OpenTextEdit {
+  revealForSave?(): void;
   isEditing(): boolean;
   tryClose(): Promise<boolean>;
 }

@@ -1,20 +1,13 @@
-//! Moving one directly painted image occurrence (issue #129).
-//!
-//! The image's `Do` bytes are never touched: a `q 1 0 0 1 dx dy cm` is inserted right before it
-//! and a `Q` right after it. `cm` pre-multiplies the CTM, so the unit square the image paints
-//! moves by exactly `(dx, dy)` in unrotated user space. The XObject resource stays untouched, so
-//! other occurrences of the same image stay where they are. A shared content stream, an inline
-//! image, an image inside a Form, a masked or non-axis-aligned image, a complex clip and a
-//! destination outside the visible page are refused with a reason instead of guessed at.
+//! Edit the selected invocation, never the shared original image stream. Transforms
+//! leave its Do intact; replacement changes one resource name and deletion drops one Do.
 
 use super::{
     problem, EditProblemCode, EditVerdict, ImageEditIn, ImagePlan, RunPlan, Splice,
 };
 use crate::pdf_engine::text_edit::content::{part_exclusive, KidsCounts, RefCounts};
 use crate::pdf_engine::text_edit::context::SnapshotContext;
-use crate::pdf_engine::text_edit::encode::fmt_precise;
 use crate::pdf_engine::text_edit::geometry::{
-    axis_aligned, contains, display_rotation, mul, transform_rect,
+    axis_aligned, contains, display_rotation, mul,
 };
 use crate::pdf_engine::text_edit::lexer::Span;
 use crate::pdf_engine::text_edit::limits::CLIP_CONTAIN_TOL_PT;
@@ -24,6 +17,9 @@ use crate::pdf_engine::text_edit::state::ClipState;
 use crate::pdf_engine::text_edit::walker::{PaintKind, PaintRecord};
 use crate::pdf_engine::text_edit::geometry::PageGeometry;
 
+#[cfg(test)]
+use crate::pdf_engine::text_edit::geometry::transform_rect;
+#[cfg(test)]
 const UNIT_SQUARE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 
 fn refused(locator: &str, code: EditProblemCode, detail: impl Into<String>) -> EditVerdict {
@@ -49,16 +45,20 @@ struct Locator {
 fn parse(locator: &str) -> Option<Locator> {
     let fields: Vec<&str> = locator.split(':').collect();
     // A Form path (`x…:{start}-{end}`) has more fields: handled as a nested-form refusal.
-    if fields.len() != 6 || fields[0] != "v2" || fields[3] != "i" {
+    let ["v2", fingerprint, page, "i", part, _ordinal] = fields.as_slice() else {
         return None;
-    }
-    let path = fields[4].strip_prefix('p')?;
+    };
+    let path = part.strip_prefix('p')?;
     let (start, end) = path.split_once('-')?;
     Some(Locator {
-        fingerprint: fields[1].to_string(),
-        page: fields[2].parse().ok()?,
+        fingerprint: (*fingerprint).to_owned(),
+        page: page.parse().ok()?,
         span: start.parse().ok()?..end.parse().ok()?,
     })
+}
+
+pub(in crate::pdf_engine::text_edit) fn image_span(locator: &str) -> Option<Span> {
+    parse(locator).map(|item| item.span)
 }
 
 fn same_box(a: [f64; 4], b: [f64; 4]) -> bool {
@@ -136,9 +136,12 @@ fn move_refusal(model: &PageModel, p: &PaintRecord, geometry: &PageGeometry) -> 
     if p.depth > 0 {
         return Some(R::NestedForm);
     }
-    let bbox = p.bbox.unwrap_or_default();
+    if p.state.marked.has_hidden_content() {
+        return Some(R::OptionalContent);
+    }
+    let bbox = p.visible_image_bounds();
     let clipped = !contains(geometry.visible, bbox, CLIP_CONTAIN_TOL_PT)
-        || match &p.state.clip {
+        || match p.parent_image_clip() {
             ClipState::None => false,
             ClipState::Rect(r) => !contains(*r, bbox, CLIP_CONTAIN_TOL_PT),
             ClipState::Complex => true,
@@ -149,11 +152,11 @@ fn move_refusal(model: &PageModel, p: &PaintRecord, geometry: &PageGeometry) -> 
     if p.state.fill.pattern || p.state.stroke.pattern {
         return Some(R::Pattern);
     }
-    if p.masked {
+    if p.unsupported_mask() {
         return Some(R::MaskedImage);
     }
     let rotation = display_rotation(geometry.rotate);
-    if !axis_aligned(&mul(&p.state.ctm, &rotation)) {
+    if !axis_aligned(&mul(&p.state.ctm, &rotation)) && !p.tilted_picture() {
         return Some(R::TransformedImage);
     }
     model.page_reason
@@ -179,6 +182,9 @@ fn rect_of(bbox: [f64; 4]) -> [f64; 4] {
         (bbox[3] - bbox[1]).max(0.0),
     ]
 }
+
+#[cfg(test)]
+use super::image_transform::placement;
 
 /// Plans one image move. `taken` holds the moves already accepted (their spans must not touch
 /// each other) and `runs` the accepted text plans (a move may not land inside a text splice).
@@ -210,7 +216,11 @@ pub(crate) fn plan_image(
             None,
         );
     }
-    let Some((part, local)) = model.content.locate(&parsed.span) else {
+    if edit.effects.as_ref().is_some_and(|fx| fx.reveal_original) && paint.local_crop.is_none() {
+        return (refused(&locator, EditProblemCode::EditConflict, "no isolated crop to restore"), None);
+    }
+    let covered = paint.local_crop.as_ref().map_or_else(|| parsed.span.clone(), |c| c.span.clone());
+    let Some((part, local)) = model.content.locate(&covered) else {
         return (
             refused_reason(
                 &locator,
@@ -221,8 +231,8 @@ pub(crate) fn plan_image(
         );
     };
     let move_by = edit.move_by;
-    if move_by.is_zero() {
-        let bbox = paint.bbox.unwrap_or_default();
+    if move_by.is_zero() && edit.size.is_none() && edit.effects.is_none() {
+        let bbox = paint.visible_image_bounds();
         return (
             EditVerdict {
                 run_id: locator,
@@ -278,13 +288,22 @@ pub(crate) fn plan_image(
             None,
         );
     }
-    let translate = [
-        (old_ctm[3] * move_by.x - old_ctm[2] * move_by.y) / det,
-        (-old_ctm[1] * move_by.x + old_ctm[0] * move_by.y) / det,
-    ];
-    let new_ctm = mul(&[1.0, 0.0, 0.0, 1.0, translate[0], translate[1]], &old_ctm);
-    let old_bbox = paint.bbox.unwrap_or_else(|| transform_rect(&old_ctm, UNIT_SQUARE));
-    let new_bbox = transform_rect(&new_ctm, UNIT_SQUARE);
+    let old_bbox = paint.visible_image_bounds();
+    let region = paint.local_crop.as_ref().map(|c|c.region);
+    let placement = if paint.tilted_picture() {
+        super::image_transform::tilted_frame(edit, old_ctm, old_bbox, region)
+    } else {
+        super::image_transform::from_frame(edit, old_ctm, old_bbox,
+            model.walk.geometry.rotate as i32, region)
+    };
+    let Some(placed) = placement else {
+        return (
+            refused_reason(&locator, TextReason::TransformedImage, "imprecise image placement"),
+            None,
+        );
+    };
+    let new_bbox = placed.bbox;
+    let new_ctm = placed.ctm;
     if !contains(
         model.walk.geometry.visible,
         new_bbox,
@@ -299,7 +318,7 @@ pub(crate) fn plan_image(
             None,
         );
     }
-    if let ClipState::Rect(clip) = &paint.state.clip {
+    if let ClipState::Rect(clip) = paint.parent_image_clip() {
         if !contains(*clip, new_bbox, CLIP_CONTAIN_TOL_PT) {
             return (
                 refused_reason(
@@ -311,19 +330,43 @@ pub(crate) fn plan_image(
             );
         }
     }
+    let PaintKind::ImageXObject { name, .. } = &paint.kind else {
+        return (refused_reason(&locator, TextReason::InlineImage, "unsupported image"), None);
+    };
+    let remove = edit.effects.as_ref().is_some_and(|f| f.remove);
+    let replacement = if let Some(asset) = edit.effects.as_ref().and_then(|f| f.replacement.as_ref()) {
+        let Ok(resources) = super::super::context::Res::of_page(ctx.doc(), model.walk.page_id) else {
+            return (refused(&locator, EditProblemCode::EditConflict, "missing page resources"), None);
+        };
+        // Names are derived solely from the verified occurrence. Never overwrite a resource
+        // even on re-edit of a file previously exported by OffPDF.
+        let Some(key) = (0..1024).map(|n| format!("OffPDFImage{}_{}", parsed.span.start, n))
+            .find(|key| matches!(resources.entry(ctx.doc(), b"XObject", key.as_bytes()),
+                super::super::context::Lookup::Missing)) else {
+            return (refused(&locator, EditProblemCode::EditConflict, "no free image name"), None);
+        };
+        Some((key, asset.clone()))
+    } else {
+        None
+    };
     let plan = ImagePlan {
-        locator: locator.clone(),
+        local_prefix: local.start..local.start+(parsed.span.start-covered.start),
+        local_suffix: local.end-(covered.end-parsed.span.end)..local.end,
+        covered,
         span: parsed.span,
         part,
-        local_prefix: local.start..local.start,
-        local_suffix: local.end..local.end,
-        old_ctm,
         new_ctm,
-        translate,
+        cm: placed.cm,
         old_bbox,
         new_bbox,
+        clip: placed.clip,
+        remove,
+        replacement,
+        old_name: name.clone(),
+        retire_name: false,
     };
-    if same_box(old_bbox, plan.new_bbox) && old_ctm == new_ctm {
+    if !plan.remove && plan.replacement.is_none() && plan.clip.is_none()
+        && same_box(old_bbox, plan.new_bbox) && old_ctm == new_ctm {
         // A degenerate CTM can map a translation to no movement; that is not a move.
         return (
             EditVerdict {
@@ -342,7 +385,7 @@ pub(crate) fn plan_image(
             run_id: locator,
             problem: None,
             delta_pt: move_by.x.hypot(move_by.y),
-            new_rect: Some(rect_of(new_bbox)),
+            new_rect: (!remove).then(|| rect_of(new_bbox)),
             caret_offsets: None,
             warnings: Vec::new(),
         },
@@ -414,11 +457,60 @@ mod tests {
             m,
             &[],
             &[ImageEditIn {
+                effects: None,
                 locator: locator(c, m, &span),
                 move_by: MoveIn { x: dx, y: dy },
+                size: None,
             }],
         )
         .expect("plan")
+    }
+
+    #[test]
+    fn resizing_handles_mirrors_and_quarter_turns_from_the_bounding_box() {
+        use super::super::ImageSizeIn;
+        for old in [
+            [80., 0., 0., 40., 72., 400.],
+            [-80., 0., 0., 40., 152., 400.],
+            [0., -40., 80., 0., 72., 440.],
+            [0., 40., -80., 0., 152., 400.],
+            [-80., 0., 0., -40., 152., 440.],
+        ] {
+            let edit = ImageEditIn {
+                effects: None,
+                locator: String::new(),
+                move_by: MoveIn { x: -10., y: 12. },
+                size: Some(ImageSizeIn { w: 120., h: 25. }),
+            };
+            let placed = placement(&edit, old, [72., 400., 152., 440.], 0).unwrap().ctm;
+            assert_eq!(transform_rect(&placed, UNIT_SQUARE), [62., 412., 182., 437.]);
+            for i in 0..4 {
+                assert_eq!(placed[i].signum(), old[i].signum());
+            }
+        }
+    }
+
+    #[test]
+    fn resize_refuses_bad_dimensions_page_overflow_and_clip_escape() {
+        use super::super::ImageSizeIn;
+        let c = ctx(page_with_image(b"q 70 398 50 50 re W n 40 0 0 40 72 400 cm /Im0 Do Q", false));
+        let m = model(&c, 0);
+        let resize = |w| ImageEditIn {
+            effects: None,
+            locator: locator(&c, &m, &span_of(&m, false)),
+            move_by: MoveIn::default(),
+            size: Some(ImageSizeIn { w, h: 20.0 }),
+        };
+        for width in [0., -1., f64::NAN, f64::INFINITY, 1e10] {
+            assert!(plan_page_with_images(&c, &m, &[], &[resize(width)]).is_err());
+        }
+        for width in [52., 800.] {
+            let out = plan_page_with_images(&c, &m, &[], &[resize(width)]).unwrap();
+            assert!(out.verdicts[0].problem.is_some());
+            assert!(out.plan.is_none());
+        }
+        let out = plan_page_with_images(&c, &m, &[], &[resize(35.)]).unwrap();
+        assert_eq!(out.verdicts[0].new_rect, Some([72., 400., 35., 20.]));
     }
 
     #[test]
@@ -521,15 +613,7 @@ mod tests {
         assert!(out.plan.is_none());
     }
 
-    #[test]
-    fn refuses_a_masked_image() {
-        let c = ctx(page_with_image(PLACE, true));
-        let m = model(&c, 0);
-        let out = plan(&c, &m, span_of(&m, false), 10.0, 0.0);
-        let p = out.verdicts[0].problem.as_ref().expect("refused");
-        assert_eq!(p.reason, Some(TextReason::MaskedImage));
-        assert!(out.plan.is_none());
-    }
+    mod tests_alpha;
 
     #[test]
     fn the_same_image_cannot_move_twice() {
@@ -537,8 +621,10 @@ mod tests {
         let m = model(&c, 0);
         let loc = locator(&c, &m, &span_of(&m, false));
         let edit = || ImageEditIn {
+            effects: None,
             locator: loc.clone(),
             move_by: MoveIn { x: 1.0, y: 0.0 },
+            size: None,
         };
         let out = plan_page_with_images(&c, &m, &[], &[edit(), edit()]).expect("plan");
         assert!(out.plan.is_none());
@@ -585,8 +671,10 @@ mod tests {
             &m,
             &[],
             &[ImageEditIn {
+                effects: None,
                 locator: nested.locator.clone(),
                 move_by: MoveIn { x: 10.0, y: 0.0 },
+                size: None,
             }],
         )
         .expect("plan");
@@ -607,27 +695,42 @@ mod tests {
 }
 
 impl ImagePlan {
-    /// The two zero-length insertions: `q 1 0 0 1 dx dy cm` before the `Do`, `Q` after it.
+    /// Clip in normalized image space; q/Q keeps the clip away from neighbouring content.
     pub(crate) fn splices(&self) -> Vec<Splice> {
-        // The `cm` operands, not the resulting page-space translation: `cm` scales them by the
-        // image's own linear part, and `translate` already compensates for that.
-        let [dx, dy] = self.translate;
-        let (dx, dy) = match (fmt_precise(dx), fmt_precise(dy)) {
-            (Ok(x), Ok(y)) => (x, y),
-            _ => (format!("{dx}"), format!("{dy}")),
-        };
+        let replace = |bytes| vec![Splice {
+            part: self.part,
+            local: self.local_prefix.start..self.local_suffix.end,
+            joined: self.covered.clone(),
+            bytes,
+        }];
+        if self.remove {
+            return replace(b"\n".to_vec());
+        }
+        let mut prefix = format!("\nq\n{} cm\n", self.cm);
+        if let Some(rect) = self.clip {
+            prefix.push_str("q\n%OffPDF-Crop\n");
+            for operand in rect {
+                // These operands were rounded and validated by placement().
+                prefix.push_str(&format!("{operand:.12} "));
+            }
+            prefix.push_str("re W n\n");
+        }
+        let suffix = if self.clip.is_some() { "\nQ\nQ\n" } else { "\nQ\n" };
+        if let Some((name, _)) = &self.replacement {
+            return replace(format!("{prefix}/{name} Do{suffix}").into_bytes());
+        }
         vec![
             Splice {
                 part: self.part,
                 local: self.local_prefix.clone(),
-                joined: self.span.start..self.span.start,
-                bytes: format!("\nq\n1 0 0 1 {dx} {dy} cm\n").into_bytes(),
+                joined: self.covered.start..self.span.start,
+                bytes: prefix.into_bytes(),
             },
             Splice {
                 part: self.part,
                 local: self.local_suffix.clone(),
-                joined: self.span.end..self.span.end,
-                bytes: b"\nQ\n".to_vec(),
+                joined: self.span.end..self.covered.end,
+                bytes: suffix.as_bytes().to_vec(),
             },
         ]
     }

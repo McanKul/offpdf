@@ -194,12 +194,7 @@ fn producers_edges_smoke() {
             "Rotated page",
             None,
         ));
-        cases.push((
-            "rotated",
-            fx::rotated(angle, false),
-            "Rotated page",
-            Some(R::RotatedText),
-        ));
+        cases.push(("rotated", fx::rotated(angle, false), "Rotated page", None));
     }
     for proof in [
         InlineProofKind::Length,
