@@ -907,6 +907,13 @@ Adding a reason code, the engine skip policy (`OFFPDF_REQUIRE_ENGINES=1`, no
 `skip:` lines), BENCH and golden regeneration, and adding a font class or a
 producer fixture: [`EDIT_MODEL.md`](../src/lib/editor/EDIT_MODEL.md#edit-text-contributor-workflow).
 
+The editability report (`npm run report:editability`) runs every corpus
+fixture and producer stand-in through open, inspect, preview and Save. It
+records which lines and images can change, every refusal code, timings and
+peak memory. CI fails when an outcome differs from
+`fixtures/editability/baseline.json`; see
+[`fixtures/editability/README.md`](../fixtures/editability/README.md).
+
 ## 17. Manual test protocol
 
 Reported in the PR; tick only what was actually run. Produce the files locally

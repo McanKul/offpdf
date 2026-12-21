@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## Unreleased
 
+### Added
+
+- `npm run report:editability` measures what the source editor can change in a synthetic corpus of fixture, producer-style, encrypted and damaged PDFs, with refusal reasons, operation outcomes, timings and peak memory per document. CI compares the outcomes with `fixtures/editability/baseline.json` (#166). See [fixtures/editability/README.md](fixtures/editability/README.md).
+
 ## 0.6.0 - 2026-12-21
 
 ### Added
