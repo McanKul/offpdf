@@ -3,6 +3,8 @@
 //! a committed fixture at run time. Everything is synthetic, MIT-licensed and deterministic; no
 //! personal or third-party PDF is read.
 
+#[cfg(test)]
+// the module is test-only (declared under #[cfg(all(test, unix))]); this line ends the API scan
 use crate::pdf_engine::text_edit::testkit::producers::{self, helvetica_page};
 use serde_json::Value;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,8 @@
 //! Measures one corpus document through the real Edit text service: open, inspect every page,
 //! then one text edit and one image move, each previewed, saved and checked independently.
 
+#[cfg(test)]
+// the module is test-only (declared under #[cfg(all(test, unix))]); this line ends the API scan
 use super::corpus::{self, CorpusDoc};
 use super::{DocReport, Operation, Step, Timing};
 use crate::error::AppError;

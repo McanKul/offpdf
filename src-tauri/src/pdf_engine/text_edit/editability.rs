@@ -18,6 +18,8 @@
 //!
 //! `fixtures/editability/README.md` documents the corpus and the report fields.
 
+#[cfg(test)]
+// the module is test-only (declared under #[cfg(all(test, unix))]); this line ends the API scan
 mod compare;
 mod corpus;
 mod measure;

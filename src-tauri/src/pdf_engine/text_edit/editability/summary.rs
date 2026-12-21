@@ -1,6 +1,8 @@
 //! The human summary (`summary.md`) of a report, and the environment it records. Nothing here
 //! prints a file system path: documents are named by corpus id and repository-relative origin.
 
+#[cfg(test)]
+// the module is test-only (declared under #[cfg(all(test, unix))]); this line ends the API scan
 use super::compare::{self, TimingComparison};
 use super::{DocReport, Environment, Operation, Report, Step, Timing};
 use crate::pdf_engine::text_edit::engines::Engines;

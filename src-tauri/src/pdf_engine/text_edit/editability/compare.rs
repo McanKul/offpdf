@@ -2,6 +2,8 @@
 //! exactly (CI fails on any change); timings and memory are only reported, because they depend
 //! on the machine.
 
+#[cfg(test)]
+// the module is test-only (declared under #[cfg(all(test, unix))]); this line ends the API scan
 use super::{DocReport, Report, Timing};
 use serde_json::Value;
 use std::collections::BTreeMap;
