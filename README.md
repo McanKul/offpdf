@@ -1,12 +1,13 @@
 <p align="center">
-  <img src="./docs/assets/offpdf-mark.svg" width="96" height="96" alt="OffPDF logo">
+  <img src="./src-tauri/icons/128x128.png" width="80" height="80" alt="OffPDF desktop icon">
 </p>
 
 <h1 align="center">OffPDF</h1>
 
 <p align="center">
-  <strong>Private PDF tools that run entirely on your computer.</strong><br>
-  23 tools · No uploads · No account · No telemetry · Works offline
+  <strong>Edit the text and images already in your PDF, without uploading it.</strong><br>
+  Free, open-source desktop editor for macOS, Windows and Linux.<br>
+  Works offline · No account · No telemetry
 </p>
 
 <p align="center">
@@ -16,30 +17,63 @@
 </p>
 
 <p align="center">
-  <strong><a href="#downloads">View downloads</a></strong>
-  · <a href="https://apps.apple.com/app/id6806690233">Get the iPhone app</a>
-  · <a href="https://offpdf.com">Visit offpdf.com</a>
-  · <a href="https://github.com/McanKul/offpdf">Star OffPDF on GitHub</a>
+  <strong><a href="https://github.com/McanKul/offpdf/releases/latest">Download OffPDF</a></strong>
+  · <a href="#edit-an-existing-pdf">Edit a PDF</a>
+  · <a href="./PRIVACY.md">Desktop privacy</a>
+  · <a href="#mobile-and-browser-tools">Mobile &amp; web</a>
   · <a href="./CONTRIBUTING.md">Contribute</a>
 </p>
 
-<p align="center">
-  <img src="./docs/assets/offpdf-home.png" width="1060" alt="OffPDF desktop app showing its local PDF tools">
-</p>
+Need to correct a date in a contract but only have the PDF? Open it in
+**PDF Canvas** and change the existing text directly. The desktop app reads,
+previews and saves the document on your computer. You can disconnect from
+the internet before you open the file.
 
-> **Your files never leave your computer.** OffPDF processes documents locally
-> and always writes the result to a new file, leaving the original untouched.
+**Try it without sharing a personal file:** download the [sample PDF](./docs/assets/orbit.pdf),
+change “Orbit” to “Orbital” and move the smaller circle.
 
-OffPDF is a free, MIT-licensed desktop toolbox for everyday PDF work. It uses
-local engines such as qpdf, Poppler, Tesseract, and LibreOffice, with no cloud
-service in the middle.
+| Before | After |
+| --- | --- |
+| ![The original PDF with the heading Orbit and two purple circles](./docs/assets/pdf-canvas-before.png) | ![The heading now reads Orbital and sits in front of the artwork, with the smaller circle repositioned](./docs/assets/pdf-canvas-after.png) |
 
-## Why OffPDF?
+## Edit an existing PDF
 
-- **Private by design.** No uploads, accounts, analytics, telemetry, or remote API.
-- **Useful offline.** Install it once and keep working without a connection.
-- **One focused toolbox.** Organize, convert, compress, OCR, protect, and repair PDFs.
-- **Open and inspectable.** The app and its privacy model are available here under MIT.
+1. Choose **Edit PDF** on the home screen and open your PDF.
+2. With **Select** active, double-click an editable paragraph. Type on the page
+   or in the side panel. Use **Reflow** to wrap longer text inside the frame.
+3. Choose **Apply** to check the edit. Drag a paragraph or photo to reposition it,
+   or use the handles to resize it.
+4. Review the preview and choose **Save PDF**. OffPDF writes a new copy and
+   leaves the original untouched.
+
+**Edit text** (`E`) changes existing words. **Add text** puts a new box on the page.
+For supported images, you can crop or replace the picture. Use **PDF layers**
+to change what appears in front, or group objects to move them together.
+
+What you can edit depends on how the PDF was made. A scan is an image, and OCR
+makes it searchable without necessarily making the text editable. An embedded
+font can also be missing a letter you need. If OffPDF can't verify a change,
+it explains why instead of saving an unverified edit.
+
+### Forms and annotations
+
+Add text, shapes, links or drawings, highlight a passage, or fill interactive
+PDF forms. Supported fields include multiline text, checkboxes, radio buttons,
+combo boxes and lists. Fields stay interactive unless you flatten them.
+
+<details>
+<summary>Flattening options and form limits</summary>
+
+- **Flatten form fields** turns supported form widgets into page content while
+  leaving other annotations interactive.
+- **Flatten annotations** turns all remaining annotations into non-interactive
+  page content. When a PDF contains form fields, OffPDF requires form fields to
+  be flattened as part of this operation.
+
+XFA forms are not supported. When combining files, only the first PDF's
+AcroForm fields can be filled. Covering text with an image is not redaction.
+
+</details>
 
 ## 23 PDF tools
 
@@ -58,58 +92,18 @@ service in the middle.
 | Compare PDFs | | |
 | Remove blank pages | | |
 
-### Edit PDF capabilities
-
-The Edit PDF workspace adds text, images, shapes, links, and freehand drawing as
-new content. It can also create PDF notes, highlights, underlines, strikeouts,
-and ink annotations while preserving existing annotations.
-
-**Edit existing text.** Change a line of existing text in the document's own
-font when OffPDF can verify the change: every other glyph is checked to stay
-within 0.01 pt, lines that can't be changed safely say why, and the original
-file is never overwritten. See [docs/EDIT_TEXT.md](./docs/EDIT_TEXT.md).
-
-For interactive PDFs, OffPDF can fill existing AcroForm text fields (including
-multiline fields), checkboxes, radio buttons, combo boxes, and list boxes. Form
-fields stay interactive by default.
-
-The two flattening options have different scopes:
-
-- **Flatten form fields** turns supported form widgets into page content while
-  leaving other annotations interactive.
-- **Flatten annotations** turns all remaining annotations into non-interactive
-  page content. When a PDF contains form fields, OffPDF requires form fields to
-  be flattened as part of this operation.
-
-Current limits: XFA forms are not supported, and only the first PDF's AcroForm
-can be filled when several files are combined. Editing existing page content
-depends on the PDF's structure; unsupported operations leave it unchanged.
-
-The earlier investigation behind that boundary is recorded in the
-[source-content editing decision](./docs/source-editing-decision.md).
-
-**PDF Canvas.** Existing paragraphs and photos can be selected on the page,
-edited in place, moved and resized. Photos and text blocks can be reordered,
-and a selection can be grouped, scaled or turned by 90° as one undoable change.
-Each change is verified before Save writes a new file. Text inside reused
-blocks, vertical text, scanned pages, and signed or encrypted PDFs are refused
-with a reason, and no fonts are added to the document. See
-[Edit text limitations](./docs/EDIT_TEXT.md).
-
 ## Downloads
 
 | Platform | Package | Status |
 | --- | --- | --- |
-| Windows x64 | [Download from the latest release](https://github.com/McanKul/offpdf/releases/latest) | Available on GitHub Releases; currently unsigned while Authenticode signing is completed |
+| Windows x64 | [Download from the latest release](https://github.com/McanKul/offpdf/releases/latest) | Unsigned installer; verify the accompanying SHA-256 file |
 | macOS 11+ · Apple Silicon | [Download from the latest release](https://github.com/McanKul/offpdf/releases/latest) | Signed and notarized |
-| Linux x64 | [Download the latest AppImage](https://github.com/McanKul/offpdf/releases/latest) | Available from v0.5.1; verify the accompanying SHA-256 file |
+| Linux x64 | [Download the latest AppImage](https://github.com/McanKul/offpdf/releases/latest) | Verify the accompanying SHA-256 file |
 | Intel Mac | [Build from source](#development) | No published package yet |
 
 The Windows installer is large because it includes the local engines needed to
 keep its core workflows offline. The macOS build bundles qpdf, Poppler, and
 Tesseract; LibreOffice is optional and only needed for Office and PDF/A tools.
-Until Authenticode signing is complete, the Windows package is distributed only
-through GitHub Releases and is not linked from offpdf.com.
 
 All published binaries are available on the
 [Releases page](https://github.com/McanKul/offpdf/releases).
@@ -119,7 +113,7 @@ artifacts are built, approved, and verified.
 
 ### Linux x64 AppImage
 
-Once an AppImage appears on a matching GitHub release, download both
+Download both files from the same GitHub release:
 `OffPDF_VERSION_x86_64.AppImage` and its `.sha256` file. From the download
 directory, verify the checksum, make the file executable, and run it:
 
@@ -133,7 +127,7 @@ Replace `VERSION` with the version in that release. The AppImage bundles
 qpdf (11 or newer), Poppler's `pdftoppm` and `pdftotext`, and their
 non-system shared libraries. Those engines cover core PDF operations,
 previews, and verified edits of existing text without a network connection.
-Tesseract OCR and LibreOffice are **not** bundled in the first Linux package:
+Tesseract OCR and LibreOffice are **not** bundled in the Linux AppImage:
 install `tesseract-ocr` and the language packs you need for OCR, and
 `libreoffice` for Office conversion and PDF/A. OffPDF never downloads them
 at runtime.
@@ -153,24 +147,26 @@ emulated builds run focused PDF, existing-text editing, and HEIC tests because
 the full suite's time limits are unreliable under emulation. A real x64 Linux
 desktop check remains necessary before publishing.
 
-## OffPDF on your phone
+## Mobile and browser tools
 
-OffPDF is also [available for iPhone on the App Store](https://apps.apple.com/app/id6806690233).
-Scan, organize, sign, and edit PDFs on your phone; documents are processed on
-the device. The app is free to download, with optional Pro tools available as a
-one-time purchase. [Learn more about the mobile app](https://offpdf.com/mobile).
+- [iPhone and iPad](https://apps.apple.com/app/id6806690233) · [Android](https://play.google.com/store/apps/details?id=com.offpdf.mobile).
+  Scan and merge PDFs for free. Mobile Pro adds editing of existing text and
+  OCR, with a subscription or lifetime purchase. Documents are processed on the
+  device on both plans. [Mobile privacy](https://offpdf.com/mobile/privacy)
+- [Free browser tools](https://offpdf.com/tools) merge, split and convert PDFs
+  locally in your browser. The site uses analytics, but your documents aren't
+  uploaded for processing. [Website privacy](https://offpdf.com/privacy-policy)
 
-Android is in development and is not available to download yet. This
-repository contains the open-source desktop app; the mobile app is a separate,
-proprietary codebase.
+This repository contains the MIT-licensed desktop app. The mobile app is a
+separate, proprietary product.
 
 ## Open With (desktop)
 
-A packaged build registers OffPDF as an **Open With** handler for the same types
-the in-app picker already accepts (PDF, images including HEIC/HEIF, and Office).
+On macOS and Windows, the installer registers OffPDF as an **Open With** handler
+for the same types the picker accepts (PDF, images including HEIC/HEIF, and Office).
 It is not the silent default PDF app (`bundle.fileAssociations` uses
-`rank: Alternate`). Choose OffPDF from Finder, Explorer, or your Linux file
-manager.
+`rank: Alternate`). Choose OffPDF from Finder or Explorer. On Linux, you can set up the
+AppImage association manually.
 
 Opened files go into the existing workspace. No merge, compress, convert, or
 redact job starts until you pick a tool. If OffPDF is already running, the
@@ -198,8 +194,9 @@ See [PRIVACY.md](./PRIVACY.md) for the plain-language privacy statement.
 - Node.js 20+
 - Rust via `rustup`
 - [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/)
-- `qpdf` for core PDF operations
-- Optional: Poppler, Tesseract, and LibreOffice for the tools listed below
+- `qpdf` 11 or newer for core PDF operations
+- Poppler for PDF previews and verification of text edits
+- Optional: Tesseract and LibreOffice for the tools listed below
 
 ```bash
 # macOS
@@ -263,6 +260,9 @@ npm run tauri:build
 </details>
 
 ## Contributing
+
+If OffPDF helped you, [star the project](https://github.com/McanKul/offpdf) or
+share an example of a PDF task you’d like to see supported.
 
 Bug reports, feature ideas, documentation improvements, translations, and code
 contributions are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) before
