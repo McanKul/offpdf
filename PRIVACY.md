@@ -1,56 +1,53 @@
-# Privacy
+# Desktop privacy
 
-**Your PDF files never leave your computer.**
+**OffPDF edits PDFs on your computer.** You can disconnect from the internet
+before opening a document. The desktop app needs no account, uploads no files
+and sends no analytics or telemetry. It doesn't check for updates automatically.
 
-OffPDF is built to be private by design. This is the plain-language summary of
-what it does and does not do with your data.
+This page covers the desktop app in this repository. The
+[mobile app](https://offpdf.com/mobile/privacy) and
+[website](https://offpdf.com/privacy-policy) have separate privacy notices.
 
-## What OffPDF does NOT do
+## What happens when you open a PDF?
 
-OffPDF does **not** upload, send, sync, or transmit any of the following,
-anywhere:
+The app reads the file from disk. Its local engines and built-in viewer work
+with page previews, extracted text and other document data on the same computer.
+OffPDF doesn't send the file, its name, paths, contents or metadata to a server.
 
-- Your PDF files or their contents
-- File names or file paths
-- PDF metadata
-- Page thumbnails or previews
-- Usage analytics or telemetry
+In PDF Canvas, **Load device fonts** reads eligible fonts locally. If you choose
+one for a selection, OffPDF embeds it in the saved PDF. It doesn't fetch a font
+from a website.
 
-The application works **fully offline**. The backend never makes a network
-request, there is no account to sign in to, and there is no cloud component.
-The app's Content-Security-Policy restricts everything to local origins only.
+## What stays on disk?
 
-## How your files are processed
+- **Files you save.** The editor writes a new copy. Choose a local folder if
+  you don't want a separate backup or sync service to copy it elsewhere.
+- **Recent activity.** OffPDF remembers up to 25 jobs, including the tool,
+  label, status, time, output paths and any short error message. Labels and
+  paths can reveal filenames.
+- **Preferences.** The app remembers your theme, last output folder, OCR
+  languages and whether you dismissed the large-file notice.
+- **Temporary files.** Previews and conversions can leave cached pages,
+  thumbnails or working files. The text editor can keep a full working copy of
+  an open PDF. It releases that copy when no longer needed and attempts to
+  clear leftover text-edit copies at exit and on the next start. Other caches
+  can outlive a job.
 
-PDF operations run entirely on your machine using local engines such as qpdf,
-Poppler, Tesseract, and LibreOffice. Core operations read from and write to disk
-without uploading anything.
+## Clearing local traces
 
-For previews, search, and editing, the bundled interface may receive locally
-generated thumbnails, extracted text, or one extracted PDF page. This data stays
-inside the app and is never transmitted to OffPDF or any third party.
+On a shared computer, finish your jobs and close the documents first.
 
-## What IS stored locally
+1. On **Home → Recent activity**, choose **Clear** to remove the job list.
+   This doesn't delete saved PDFs or clear the temporary folder.
+2. In **Settings → Temporary files**, choose **Open folder** to inspect the
+   cache or **Clear temp files** to clear it. This isn't a secure erase.
 
-OffPDF stores a small amount of preference and convenience data **on your
-computer only**. This **never includes PDF content**:
+## Sharing a document or reporting a problem
 
-- **Recent-jobs metadata** — e.g. which tool was run, the result status, and
-  local output paths, so you can see and reopen recent results.
-- **Last output folder** — so the next save defaults to a sensible location.
-- **Theme** — your light/dark preference.
+Editing a word, cropping a photo or covering text with a shape isn't a privacy
+scrub. Check the copy for other occurrences, metadata, comments and attachments
+before sharing it.
 
-None of this is transmitted anywhere.
-
-## Temporary files
-
-Some operations create temporary working files on disk. These are cleaned up
-automatically when a job finishes. You can also clear them manually at any time
-from **Settings → Clear temporary files**, which frees the space used by
-OffPDF's temp folder.
-
-## Questions
-
-OffPDF is local-first and offline-only by design. If a future version ever
-introduces an optional networked feature, it will be clearly disclosed and
-disabled by default.
+**Send feedback** opens your email app. For public bug reports, use invented
+text and remove filenames and paths from screenshots or logs. Follow the
+[security policy](./SECURITY.md) for sensitive reports.

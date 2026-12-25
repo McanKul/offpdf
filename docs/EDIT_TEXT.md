@@ -1,26 +1,48 @@
 # Edit text
 
-Edit text changes words that are already in a PDF, in the document's own font,
-without moving anything else on the page. It is part of **Edit PDF** (tool
-**Edit text**, shortcut **E**).
+Open **Edit PDF** to work on existing content. You don't need the original
+Word file or a network connection. Try the [sample PDF](./assets/orbit.pdf)
+if you don't have a document handy.
 
-This page is the user guide (what Edit text can and cannot change, and why:
-sections 2–7), the decision record for issue #11 (section 1, evidence in 11–13)
-and the contributor reference for the engine (sections 8–10 and 16). The editor's
-data model (`kind: "sourceText"` objects, keyboard contract) is in
-[`src/lib/editor/EDIT_MODEL.md`](../src/lib/editor/EDIT_MODEL.md).
+## Choose the right editing mode
+
+- **Change a paragraph:** in **Select**, double-click an editable paragraph.
+  To wrap a longer sentence, turn on **Reflow** and adjust the frame. Select
+  words to change their size, colour or font where supported. Choose **Apply**
+  to check the result. The editor doesn't flow text onto the next page.
+- **Correct a single line:** choose **Edit text** (**E**). This keeps the
+  other lines in place. It works well for a name or date in a table.
+- **Add a label:** choose **Add text**. This adds a box over the page; it
+  doesn't remove or replace any of the PDF's existing words.
+- **Update a photo:** select a supported picture and choose **Replace** or
+  **Crop**. See [pictures and layers](#pictures-and-layers) for moving,
+  resizing and grouping objects.
+
+**Missing a letter?** A PDF often includes only part of a font. The line
+editor can use only the characters available to it. In a supported upright
+paragraph, select the text and choose **Load device fonts** to see eligible
+local fonts. If you choose one, OffPDF embeds it in the saved copy. It
+doesn't silently change the font or download one.
+
+Review the preview, choose **Save PDF**, then reopen the copy. If the document
+is a scan, OCR can make words searchable without making the visible letters
+editable. See [known limitations](#15-known-limitations-and-future-work).
+
+The sections below describe the original line editor and the engine that
+PDF Canvas builds on. For the frontend data model and shortcuts, see
+[the editor contract](../src/lib/editor/EDIT_MODEL.md).
 
 ## 1. Decision (#11)
 
 | | |
 | --- | --- |
 | Question | Can OffPDF reliably change existing page text or embedded images without pretending that PDF is a word-processing format? |
-| Decision | **Yes, for a bounded, fail-closed subset of text.** Existing images are not replaced in this release; a directly painted image can be moved on its page. |
+| Decision | **Yes, for text the engine can verify.** The original decision covered line edits. Paragraphs and image replacement came later in PDF Canvas. |
 | Status | Implemented in the bounded source-text editor; released in v0.5.0. |
 | Date | 2026-10-02 |
 | Owner | @McanKul (maintainer) |
 | Scope | One line at a time, inside the page's own content stream, in a font the page already uses, verified before it is saved. |
-| Not in scope | Image replacement or resizing (the image half of #11), text inside reusable blocks (Form XObjects), annotation text, shared content streams, Type3, vertical, right-to-left and complex scripts, reflow, new fonts. See [section 15](#15-known-limitations-and-future-work). |
+| Outside the original scope | Image replacement and resizing, paragraph reflow, new fonts, text inside reusable blocks (Form XObjects), annotation text, shared content streams, Type3, vertical, right-to-left and complex scripts. See [current limitations](#15-known-limitations-and-future-work). |
 | Engine | lopdf 0.34 (read only) + OffPDF's own bounded lexer and walker, qpdf as the only writer, Poppler as an independent verifier. No PDFium sidecar ([section 13](#13-engine-decision)). |
 | Evidence | The reason codes ([6](#6-reason-codes)), the compatibility matrix ([11](#11-compatibility-matrix)), the measured performance and engine matrix ([12](#12-performance-and-engine-matrix)) and the adversarial gate tests ([9](#9-verification)). |
 
@@ -29,6 +51,9 @@ change safely is refused with a named reason, and no refusal falls back to
 painting new text on top of old text.
 
 ## 2. What Edit text does and never does
+
+The following rules apply to **Edit text** (**E**), the single-line tool.
+For paragraph edits, use [Select](#choose-the-right-editing-mode).
 
 **It does:**
 
@@ -55,8 +80,7 @@ painting new text on top of old text.
 - flattens or rasterises a page, or re-saves a page through a PDF library;
 - substitutes or embeds a font, or draws a letter the embedded font does not
   contain;
-- reflows a paragraph, wraps a line, or moves other lines (a move applies to the
-  selected line only; moving it to another page is not offered);
+- moves other lines to make room for a correction;
 - silently skips a change: a change that cannot be proven is refused, and Save
   publishes nothing.
 
@@ -83,19 +107,19 @@ document already uses, and a file with any damaged JPEG image is refused with
 
 ### Unit of editing
 
-| Rule | Current release |
+| Rule | Single-line editing |
 | --- | --- |
 | What changes | The text of one line: one show operator (`Tj`, `TJ`, `'`, `"`), or several consecutive ones joined into one visual line. Only text the page's own `/Contents` draws directly; text drawn through a Form XObject is listed as refused lines (`NESTED_FORM`) after the page's own lines. |
 | Joining | Same baseline (0.01 pt) and direction, same graphics and text state except the font, the same marked-content context, the same font or a sibling face of it, a gap within ±0.3 em, nothing painted in between, at most 256 pieces. Gaps between joined pieces become `TJ` kerns, so unchanged glyphs keep their positions. |
 | Per-glyph pages | After joining, if a page has at least 12 editable lines and 80 % or more of them are one character long, those one-character lines are refused (`PER_GLYPH_TEXT`). |
-| Lines | Single line. No reflow, wrapping or multi-line editing. Lines that are only spaces are not offered. |
+| Lines | One source line per edit. The canvas can combine several line changes in one paragraph edit. Lines that are only spaces are not offered. |
 | Position | Without a move, the new text starts where the old text started. With a move, it starts at the source start plus the user-space displacement; the pen after the line ends where it ended before (±0.01 pt), and the line matrix is restored so following text and `T*` do not shift. |
-| Move | One line, same page, in unrotated PDF user space. The moved ink box must stay inside the visible page (CropBox and `/Rotate` 0/90/180/270 included) and inside a rectangular clip; otherwise it is refused (`TEXT_OUTSIDE_VISIBLE_AREA`, or `TEXT_EDIT_REFUSED` + `CLIPPED` for a non-rectangular clip). No cross-page moves, paragraph reflow or Form XObject text. |
+| Move | On the same page, in unrotated PDF user space. The moved ink box must stay inside the visible page (CropBox and `/Rotate` 0/90/180/270 included) and inside a rectangular clip; otherwise it is refused (`TEXT_OUTSIDE_VISIBLE_AREA`, or `TEXT_EDIT_REFUSED` + `CLIPPED` for a non-rectangular clip). |
 | No-op | Text equal to the current text with no style change and no move writes nothing. A move within 0.01 pt of the source position is no move. |
 
 ### Fonts
 
-| Font setup | Current release | How a letter is proven drawable |
+| Font setup | Source line | How a letter is proven drawable |
 | --- | --- | --- |
 | Simple TrueType, embedded (full or subset) | Editable | The glyph is found by every applicable lookup (glyph name, Unicode cmap, MacRoman cmap, symbolic cmap) and all lookups agree; the outline has at least one segment |
 | Simple CFF (`/Type1C`) and OpenType (`/OpenType`) | Editable | Glyph by name from the PDF encoding, or by the program's own built-in encoding (read by OffPDF's bounded parser); outline present |
@@ -120,7 +144,7 @@ letter it cannot draw before you commit.
   never typed.
 - Refused: right-to-left scripts (`RIGHT_TO_LEFT`) and scripts that need shaping
   (`COMPLEX_SCRIPT`).
-- Typing: what you type is normalised (NFC). Line breaks, tabs and control
+- Typing in a single line: what you type is normalised (NFC). Line breaks, tabs and control
   characters are rejected (`INVALID_TEXT`). At most 1,000 characters per line
   (`TEXT_TOO_LONG`). A character the font cannot draw is named
   (`GLYPH_MISSING`). Only characters in the Basic Multilingual Plane.
@@ -156,6 +180,9 @@ letter it cannot draw before you commit.
 
 ## 4. Style controls and units
 
+These controls apply to the whole line in **Edit text**. The paragraph
+editor also supports formatting [a selection](#choose-the-right-editing-mode).
+
 | Control | Range and units | Written as | Unavailable when |
 | --- | --- | --- | --- |
 | Size | Effective points as you see them, 4–144, steps of 0.5 | `Tf` scaled so the size on the page equals the target; the original `Tf` is restored byte for byte after the line | the font comes from an ExtGState (`STYLE_UNAVAILABLE`) |
@@ -164,8 +191,8 @@ letter it cannot draw before you commit.
 | Letter spacing | Effective points, −2 to +10, steps of 0.1 | `Tc`; the original `Tc` is restored byte for byte | — |
 
 Word spacing, horizontal scaling, rise, stroke colour, render mode, underline,
-alignment and changing the font family are not offered. A style value within
-0.001 of the current one is treated as unchanged. Style applies to the whole line.
+alignment and changing the font family aren't line-tool controls. A style
+value within 0.001 of the current one is treated as unchanged.
 
 ## 5. Width policy
 
@@ -229,14 +256,22 @@ the page shows one banner instead of outlines.
 | `GEOMETRY` | page | `/UserUnit` other than 1, unreadable or degenerate page boxes, or a `/Rotate` that is not a multiple of 90 | custom page unit | Custom page unit | This page uses a custom unit size or unreadable page boxes, which OffPDF doesn't edit yet. |
 <!-- ui-copy:end -->
 
-Image occurrences are classified too (the #33 classifier). Edit PDF's Select
-tool offers the images painted directly by the page and lets the user move them;
-the rest are not offered. In priority order: `INLINE_IMAGE`, `NESTED_FORM`,
-`CLIPPED`, `PATTERN`, `MASKED_IMAGE` (drawn with a mask or soft mask),
-`SHARED_XOBJECT` (one image used in more than one place), `TRANSFORMED_IMAGE`
-(rotated, skewed or mirrored image), `GEOMETRY`.
+### Pictures and layers
 
-To move an image, Edit PDF inserts a translation (`q 1 0 0 1 dx dy cm`) before
+Select a photo to see which changes are available for that occurrence.
+**Replace** fills the frame with another local picture. **Crop** changes
+the visible area; it isn't a way to erase sensitive pixels. An angled
+photo may only allow a move, proportional resize or deletion. The canvas
+checks the operation, not just whether the picture is selectable.
+
+The image classifier checks these reasons in order: `INLINE_IMAGE`,
+`NESTED_FORM`, `CLIPPED`, `PATTERN`, `MASKED_IMAGE` (a mask or soft mask),
+`SHARED_XOBJECT` (the resource is used more than once), `TRANSFORMED_IMAGE`
+(rotation, skew or reflection), then `GEOMETRY`. A reason can limit one
+operation without ruling out another. For example, a shared image can move
+independently because the translation changes just one use of it.
+
+For a move alone, Edit PDF inserts a translation (`q 1 0 0 1 dx dy cm`) before
 that occurrence's `Do` and a `Q` after it. The image's bytes and its XObject are
 never rewritten, so other occurrences of the same image stay where they were.
 The occurrence editor can move a transparent picture if the walker verifies
@@ -334,6 +369,10 @@ The codes are append-only from this release. The single source of truth is
 [`EDIT_MODEL.md`](../src/lib/editor/EDIT_MODEL.md#adding-a-reason-code) for how a code is added.
 
 ### Paragraph candidates
+
+This section describes the engine on `development` after v0.6.0. The
+released canvas already edits paragraphs; the new detector adds grouping
+evidence and capabilities, not a new editing mode.
 
 Inspecting a page also groups its visible lines into paragraph candidates
 (`paragraphs` in the page DTO, #169). Detection is read-only: it reads the
@@ -476,8 +515,9 @@ are collapsed under the message.
 
 ## 8. How a change is written
 
-A change is a byte splice inside the page's own content stream. Nothing else
-in the file is rewritten by OffPDF; qpdf writes the result.
+The diagram follows a line edit that reuses the PDF's own resources. OffPDF
+splices bytes into the page's content stream and qpdf writes the result.
+An explicit device font or replacement image can also add PDF resources.
 
 ```text
 user's PDF ──one capped read──► snapshot bytes (hashed; qpdf only ever reads copies of these)
@@ -551,16 +591,17 @@ line keeps its `Tf`, glyph codes, kerning and colour. The frontend converts a
 screen drag or nudge into unrotated PDF user space, so the move follows the
 page's `/Rotate` and CropBox.
 
-**Replacement grammar.** A replacement may contain only `Tf Tc Tw T* Tm TJ`, the
+**Single-line replacement grammar.** A replacement may contain only `Tf Tc Tw T* Tm TJ`, the
 verbatim restore operators (`g rg k cs sc scn`) and the new `rg`. It never
 contains `q Q BT ET cm Td TD Tz Ts Tr gs`, paths, images or marked content.
 This is checked before any file is written and again on the re-read.
 
 **Why qpdf writes.** lopdf 0.34's incremental writer would add a second header
-line and re-print numbers through `f32`. qpdf's `--update-from-json` replaces
-only the data of the edited streams, keeps every untouched filtered stream raw
-(`--decode-level=none`) and drops the superseded data, so the old text cannot be
-recovered from the new file (test E2E-18).
+line and re-print numbers through `f32`. For this line edit, qpdf's
+`--update-from-json` replaces the edited stream data, keeps untouched filtered
+streams raw (`--decode-level=none`) and drops the superseded stream (test E2E-18).
+**Editing isn't redaction.** The same words may still appear in metadata,
+annotations, attachments or other parts of the document.
 
 ## 9. Verification
 
@@ -573,7 +614,8 @@ with the same walker and runs the re-walk checks below. A failure is an internal
 
 **Phase A** runs on each edited copy (and on the preview file). The copy is
 opened with the same resource bounds as a source, but without the policy
-refusals (`read_verification_snapshot`).
+refusals (`read_verification_snapshot`). The table describes a line edit
+with existing resources, not a replacement image or a newly embedded font.
 
 | Check | Proves | Catches |
 | --- | --- | --- |
@@ -853,13 +895,16 @@ Limitations of the current implementation, in plain terms:
   the new letters run over the next text in the colour of the paper behind it
   (white letters from a dark band into black text on white), the pixel check
   cannot tell that from the neighbour being erased.
-- **Only letters the embedded font contains** can be typed; subset fonts usually
-  hold only the letters the document already uses. Ligature glyphs read as their
-  letters but are never typed.
-- **One line at a time**, one style per line: no reflow, wrapping, per-letter
-  styling, new fonts, underline or stroke colour.
-- **A move is one line on its own page.** Cross-page moves, paragraph reflow and
-  Form XObject text are not offered. The moved ink box must stay inside the
+- **Missing characters.** Each selected font must be able to draw its text.
+  A subset font may have only the letters used in the document. The paragraph
+  editor can embed an eligible local font you explicitly select. The line
+  editor doesn't pick a substitute.
+- **Paragraph layout.** Reflow wraps text in a supported frame on the same
+  page. It doesn't repaginate the PDF. The single-line and rotated-text
+  controls don't offer paragraph reflow or rich selection formatting.
+- **Moving text.** A paragraph can move as a unit, but each line is checked
+  on its own page. Text inside a Form XObject can't move this way.
+  The moved ink box must stay inside the
   visible page and a rectangular clip; a line with a non-rectangular clip is
   refused, and a move off the page is refused with `TEXT_OUTSIDE_VISIBLE_AREA`.
   Dragging and **Alt+Arrow** are disabled while an inline editor is open, and
@@ -885,11 +930,10 @@ Limitations of the current implementation, in plain terms:
   budgets above; a malformed file that passes them shares the exposure of every
   existing lopdf feature.
 
-Out of scope for this release by decision (never faked, always refused with a reason): image
-replacement, text inside Form XObjects, annotation and form-widget text,
-shared content streams, Type3, vertical, right-to-left and complex scripts,
-`/UserUnit` ≠ 1, reflow and multi-line editing, cross-page line moves, font
-embedding or substitution.
+The source-text editor doesn't rewrite text inside Form XObjects, annotations
+or form widgets. Shared content streams, Type3 fonts, vertical text,
+right-to-left and complex scripts, and `/UserUnit` ≠ 1 are outside its
+supported set. Filling an interactive form is a separate operation.
 
 Candidates for a later release:
 
@@ -897,8 +941,6 @@ Candidates for a later release:
   (probe P2 shows qpdf can write a new stream and drop the old one);
 - text inside Form XObjects (copy-on-write of the Form per page);
 - Type3 fonts;
-- existing-image replacement (needs its own spike: shared XObjects, masks, size
-  policy);
 - render only the edited bands at full resolution for very large pages;
 - cancellable inspect and preview;
 - the lopdf read in a helper process;
@@ -909,20 +951,21 @@ Candidates for a later release:
 
 ### Module map
 
-Rust, `src-tauri/src/pdf_engine/text_edit/` (no file over 800 lines; children in
-same-named folders):
+Rust, `src-tauri/src/pdf_engine/text_edit/`:
 
 | Layer | Files |
 | --- | --- |
 | Core | `limits.rs` (every budget), `reasons.rs` (codes and `AppError` copy), `snapshot.rs` (+ `snapshot/{preflight,objects,headers}.rs`: one capped read, preflight, guarded lopdf load, page-map agreement), `decode.rs` (capped Flate, ASCIIHex, ASCII85), `lexer.rs` (byte-offset tokenizer, inline-image proofs), `content.rs` (+ `content/joins.rs`: parts, joined buffer, qpdf join rule, part-boundary check, ownership), `engines.rs` (tools, subprocesses with timeout and cancel, `qpdf --check` classification and memo) |
-| Fonts | `fonts/` (encodings, AGL, Standard 14 data, ToUnicode, glyph presence for TrueType, CFF, Type1; faces and typing surfaces) |
+| Fonts | `fonts/` (encodings, AGL, Standard 14 data, ToUnicode, glyph presence for TrueType, CFF, Type1; faces and typing surfaces), `device_fonts/` (local font selection and embedding) |
+| Pictures and artwork | `copy_picture.rs`, `image_resources.rs`, `native_paint/`, `canvas_overlay/` |
 | Page model | `context.rs`, `geometry.rs` (strict boxes and orientation), `state.rs`, `structure.rs` (optional content, ActualText, structure order), `walker.rs` (+ `walker/`, incl. the per-page byte budget and font charging), `runs.rs` (+ `runs/`, incl. `forms.rs`: Form XObject lines), `order.rs` |
 | Write | `encode.rs` (numbers, grammar), `rewrite.rs` (+ `rewrite/`: `plan_page`), `fit.rs` (word spacing; `fit/estimate.rs`, test-only, is the width estimate the frontend golden is checked against), `apply.rs` (qpdf update) |
 | Verify | `verify.rs` (re-walk), `graph.rs` (canonical whole-graph digest), `poppler.rs` (+ `poppler/words.rs`: words and neighbours; `poppler/ink.rs`: neighbour ink; `poppler/near.rs`: the model's glyphs around the edit), `gate.rs` (+ `gate/`: Phase A, Phase B, `join.rs` token-neutral joins), `preview.rs` |
-| Integration | `cache.rs`, `dto.rs`, `paragraphs.rs` (+ `paragraphs/`: paragraph candidates over the page DTO), `service.rs`, `export.rs` (+ `export/map.rs`: Save), `commands/text_edit.rs` (4 Tauri commands) |
+| Integration | `cache.rs`, `dto.rs`, `paragraphs.rs` (+ `paragraphs/`: paragraph candidates over the page DTO), `service.rs`, `export.rs` (+ `export/map.rs`: Save), [Tauri commands](../src-tauri/src/commands/text_edit.rs) |
 | #33 classifier | `pdf_engine/source_content.rs`, an adapter over the page model; `service::inspect_page` builds every "can / can't be changed" from it |
 
 Frontend: `src/lib/editor/{sourceText,sourceTextCopy}.ts` (pure helpers, copy),
+`src/lib/editor/{sourceBlocks,sourceReflow,sourceBatch,sourceImage}.ts` (canvas edits),
 `src/lib/editor/text-reasons.json` (codes), `src/lib/types.ts` (IPC types),
 `src/lib/tauriCommands.ts` (IPC), `src/features/edit-pdf/{useTextSources,textSaveGuards}.ts`,
 `src/components/pdf/editor/sourceText/` (mode, layer, editor, format bar, reason

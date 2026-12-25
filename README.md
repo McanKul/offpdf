@@ -21,6 +21,7 @@
   · <a href="#edit-an-existing-pdf">Edit a PDF</a>
   · <a href="./PRIVACY.md">Desktop privacy</a>
   · <a href="#mobile-and-browser-tools">Mobile &amp; web</a>
+  · <a href="./ROADMAP.md">Roadmap</a>
   · <a href="./CONTRIBUTING.md">Contribute</a>
 </p>
 
@@ -46,14 +47,18 @@ change “Orbit” to “Orbital” and move the smaller circle.
 4. Review the preview and choose **Save PDF**. OffPDF writes a new copy and
    leaves the original untouched.
 
-**Edit text** (`E`) changes existing words. **Add text** puts a new box on the page.
-For supported images, you can crop or replace the picture. Use **PDF layers**
-to change what appears in front, or group objects to move them together.
+For a quick correction to a single line, use **Edit text** (`E`). **Add text**
+puts a new box on the page and leaves the words underneath it intact.
+Select a supported photo and choose **Replace** to put a different picture
+in the same frame. Use **PDF layers** to change what appears in front, or
+group objects to move them together.
 
 What you can edit depends on how the PDF was made. A scan is an image, and OCR
 makes it searchable without necessarily making the text editable. An embedded
-font can also be missing a letter you need. If OffPDF can't verify a change,
-it explains why instead of saving an unverified edit.
+font can also be missing a letter you need. In a supported paragraph, select
+the text and choose **Load device fonts** to pick a local font to embed.
+If OffPDF can't verify a change, it explains why.
+[Editing guide and limitations](./docs/EDIT_TEXT.md)
 
 ### Forms and annotations
 
@@ -108,8 +113,19 @@ Tesseract; LibreOffice is optional and only needed for Office and PDF/A tools.
 All published binaries are available on the
 [Releases page](https://github.com/McanKul/offpdf/releases).
 
-See the [code signing policy](./CODE_SIGNING_POLICY.md) for how official release
-artifacts are built, approved, and verified.
+### Windows x64 installer
+
+Download the installer and its matching `.sha256` file from the same release.
+In PowerShell, replace `VERSION` with the version you downloaded:
+
+```powershell
+Get-FileHash .\OffPDF_VERSION_x64-setup.exe -Algorithm SHA256
+Get-Content .\OffPDF_VERSION_x64-setup.exe.sha256
+```
+
+Compare the two hashes, ignoring letter case. If they differ, don't run the
+installer. A match checks the download, not the publisher's identity. The
+installer is [unsigned](./CODE_SIGNING_POLICY.md).
 
 ### Linux x64 AppImage
 
@@ -168,9 +184,8 @@ It is not the silent default PDF app (`bundle.fileAssociations` uses
 `rank: Alternate`). Choose OffPDF from Finder or Explorer. On Linux, you can set up the
 AppImage association manually.
 
-Opened files go into the existing workspace. No merge, compress, convert, or
-redact job starts until you pick a tool. If OffPDF is already running, the
-existing window is focused and the files are added there.
+Opening a file adds it to the workspace without starting a job. If OffPDF is
+already running, the existing window comes to the front.
 
 Association metadata lives in `src-tauri/tauri.conf.json`. Full Finder/Explorer
 clicks need a packaged build (`npm run tauri:build`) or a local `tauri:dev`
@@ -191,7 +206,7 @@ See [PRIVACY.md](./PRIVACY.md) for the plain-language privacy statement.
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22.12 or later in the 22.x series (the version line used in CI)
 - Rust via `rustup`
 - [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/)
 - `qpdf` 11 or newer for core PDF operations
@@ -210,16 +225,20 @@ sudo apt install qpdf poppler-utils tesseract-ocr libreoffice
 Install dependencies and run the desktop app:
 
 ```bash
-npm install
+npm ci
 npm run tauri:dev
 ```
 
-Run the checks used by CI:
+Run the frontend checks used by CI:
 
 ```bash
+npm run check:versions
 npm run build
 npm test
 ```
+
+See the [contributor guide](./CONTRIBUTING.md#local-setup) for Rust tests,
+paragraph fixtures and how to check edits against saved PDFs.
 
 Create a desktop bundle:
 
@@ -274,8 +293,8 @@ Please report security-sensitive issues privately as described in
 
 ## Project status
 
-OffPDF is under active development. See the [roadmap](./ROADMAP.md) for current
-priorities and known platform limitations.
+See the [changelog](./CHANGELOG.md) for shipped changes and the
+[desktop roadmap](./ROADMAP.md) for work on paragraph selection and fonts.
 
 ## License
 
