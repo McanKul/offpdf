@@ -1,7 +1,7 @@
 # Edit model contract
 
 This document describes the reusable visual PDF editor canvas model used by
-OffPDF. Overlay export (Edit PDF) consumes this contract; other tools must not
+OffPDF. Both source edits and overlay export consume this contract; other tools must not
 invent a second coordinate system.
 
 ## What this module is
@@ -13,14 +13,16 @@ invent a second coordinate system.
   and shapes such as rectangles, ellipses, arrows and polygons.
 - `sourceText`: a change to a line of existing text (Edit text). It is not an
   overlay; see [Source text edits](#source-text-edits-kind-sourcetext).
-- `sourceImage`: a move of an image already painted by a page (Edit PDF). It is
-  not an overlay; see [Source image edits](#source-image-edits-kind-sourceimage).
+- `sourceImage`: changes to one occurrence of a picture already on the page.
+  See [Source image edits](#source-image-edits-kind-sourceimage).
+- `sourcePaint`: verified changes to the page's drawing commands. See
+  [PDF artwork](#pdf-artwork-original-shapes-images-and-text).
 
 ## What this module is not
 
-- Apart from `sourceText`, objects never touch existing page content
-  operators. `sourceText` changes them only through the Rust text-edit engine,
-  never in the frontend.
+- The frontend records the requested edits, not replacement PDF operators.
+  Rust plans and verifies changes to existing text, images and artwork.
+  Overlay drawing skips those records.
 - **Links** (`kind: "link"`) are PDF `/Annots`, not overlay stamps. They use
   the same unrotated `EditObject.rect` space. Overlay paint skips them; Save
   rewrites dest `/Link` dictionaries after `qpdf --overlay`.
@@ -75,7 +77,8 @@ preview never observes TrimBox.
 Each object has at least:
 
 - `id` — stable string (UI uses `crypto.randomUUID()`)
-- `kind` — `"text" | "image" | "rect" | "line" | "ink"`
+- `kind` — the [`EditObjectKind` union](./types.ts) covers added objects,
+  annotations, redactions and source edits
 - `pageIndex` — 0-based index within the editor session (assembled workspace
   order). Identity across add/remove/reorder is `${file.uid}#${page}` from
   `useCombinedDoc`; remap `pageIndex` by those keys. Do not store `pageKey` in
@@ -119,29 +122,31 @@ existing annot through and appends or removes only session `/NM` dicts. Draw
 
 ## Source image edits (`kind: "sourceImage"`)
 
-A `sourceImage` object records a move of one image already painted by a source
-page. It is not an overlay and it never rasterises the page: Save inserts
-`q 1 0 0 1 dx dy cm` before that occurrence's `Do` and `Q` after it, so the
-image's bytes and every other occurrence of the same XObject stay untouched.
+A `sourceImage` targets a single use of a picture, not every use of the
+underlying resource. A move alone wraps that occurrence's `Do` in
+`q 1 0 0 1 dx dy cm` and `Q`, preserving the image bytes. A replacement
+can add an image resource without rasterising the rest of the page.
 
 ```ts
 {
-  id, kind: "sourceImage", pageIndex, rect,  // rect = the image box after the move
+  id, kind: "sourceImage", pageIndex, rect,  // current frame
   locked: true,
   locator,                                   // v2 occurrence id from inspect_text_page
   sourceFingerprint, sourcePageIndex,
-  move: { x, y }                             // user-space displacement from the source position
+  move?: { x, y },                           // displacement from source position
+  size?: { w, h },                           // absolute size in PDF points
+  effects?: ImageEffects                     // e.g. crop, replacement or removal
 }
 ```
 
 Rules:
 
-- **One object per `(pageIndex, locator)`.** A move back to the source position
-  deletes it. Drag or **Alt+Arrow** (1 pt; **Shift+Alt+Arrow** 10 pt) commits one
-  undo step; the canvas shows the same preview as a text change.
-- **Locked.** Like `sourceText`, it is never selected as an overlay object,
-  copied, pasted, nudged or resized; moving happens only through the source
-  image layer.
+- **One object per `(pageIndex, locator)`.** Returning to the original position
+  clears the move, not an independent crop or size change. A removal drops
+  move and size. Replacement data includes the local path and SHA-256 digest.
+- **Locked to the source layer.** Generic overlay actions don't modify this
+  record. The canvas can move, resize, crop, replace or remove an eligible
+  occurrence. Copying creates a separate added layer.
 - **Transparency.** For an 8-bit RGB or grayscale image the walker can prove
   an attached grayscale soft mask or one-bit explicit mask with matching
   dimensions. Raw or Flate data must fit the plane exactly. Repeated uses
@@ -165,26 +170,30 @@ full verification design are in [`docs/EDIT_TEXT.md`](../../../docs/EDIT_TEXT.md
 ```ts
 {
   id, kind: "sourceText", pageIndex, rect,   // rect = the line's box after the change (verdict newRect)
-  locked: true,                              // overlay-locked: never moved, resized, rotated, copied or pasted as an object
+  locked: true,                              // generic overlay actions cannot change this record
   runId,                                     // the engine's line id on that source page
   sourceFingerprint,                         // content hash of the source file when the line was read
   sourcePageIndex,                           // 0-based page in the source file
   originalText, text,
-  style: { sizePt?, face?, fill?, letterSpacingPt? },  // only fields that differ from the original
+  style: { sizePt?, face?, fill?, letterSpacingPt?, lineHeightPt?, spans?, turn? },
   move?: { x, y }                            // user-space displacement from the source position
 }
 ```
 
 Rules:
 
+- **Paragraphs.** The canvas translates a paragraph edit into a batch of
+  source-run changes, not one large overlay. Spans carry the font, size or
+  fill for a selection. Line offsets and automatic leading are editor state;
+  export sends the resulting displacement, not those layout hints.
 - **One object per `(pageIndex, runId)`.** Committing a change upserts it;
   committing the original text with no style change deletes it (a no-op writes
   nothing). Commit, restore and inspector style changes are one undo step each.
 - **Locked.** `applyUpdate` accepts only `text` and `style`; it strips `rect`,
   rotation, opacity, `locked`, `runId`, fingerprint, `move` and page fields. The
-  objects draw nothing in the SVG layer, are excluded from marquee, copy, paste,
-  duplicate and nudge, and are never added by `ADD_MANY`. A text line moves only
-  through the source-text engine, never as an overlay object.
+  objects draw nothing in the SVG overlay layer and are never added by
+  `ADD_MANY`. Canvas actions move source lines through the source-text engine.
+  Duplicate and paste create added layers, not another source record.
 - **Moving a line.** Drag an editable line, or press **Alt+Arrow** (1 pt;
   **Shift+Alt+Arrow** for 10 pt). The pointer delta is converted from screen
   space to unrotated PDF user space, so it follows the page's `/Rotate` and
@@ -214,8 +223,9 @@ Rules:
   before the line's show operator, restores the source line matrix after it, and
   runs the same Phase A checks as any text edit; the source fingerprint is
   rechecked first.
-- **Save.** `toExportDocument` sends the objects to `edit_pdf_overlays`
-  unchanged; Rust ignores `id` and `locked`. Save re-reads each edited source
+- **Save.** `toExportDocument` compacts source styles and image effects for
+  `edit_pdf_overlays` and omits editor-only layout fields. Rust ignores
+  `id` and `locked`. Save re-reads each edited source
   (never the editor's cache), checks the fingerprint, plans every change again
   and writes a per-source edited copy **before** assembly. Phase A proves each
   copy; the existing pipeline (assembly, stamps, links, forms, markup, redaction

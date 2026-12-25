@@ -7,7 +7,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve OffPDF. Please avoid attaching private PDFs unless you can safely share them.
+        This is a public report for the desktop app. Please use dummy text or a synthetic PDF.
+        For security issues, follow the [private reporting instructions](https://github.com/McanKul/offpdf/security/policy).
   - type: textarea
     id: summary
     attributes:
@@ -20,18 +21,18 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: List the shortest set of steps that shows the issue.
+      description: Name the tool and the shortest steps. For editor bugs, tell us whether the problem appears in the preview, the saved copy, or both.
       placeholder: |
-        1. Open...
-        2. Select...
-        3. Click...
+        1. Open a two-column PDF in Edit PDF.
+        2. Double-click a paragraph and change a word.
+        3. Save a copy and reopen it.
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: OffPDF version
-      placeholder: v0.3.0 or commit SHA
+      description: Find this in Settings → App version. For a source build, use the commit SHA.
     validations:
       required: false
   - type: dropdown
@@ -49,7 +50,7 @@ body:
     id: logs
     attributes:
       label: Error details or logs
-      description: Paste any visible error message. Remove private file paths if needed.
+      description: Paste the exact error or reason shown. Remove private text, filenames and paths first.
       render: text
     validations:
       required: false
