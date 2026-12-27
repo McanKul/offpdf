@@ -111,10 +111,11 @@ export function SourceLayers({ canvas, page, layout, onLine, sheet, unified }: {
       {(!!blocks.length || canvas.chosen.length > 0) && <div className="sc-detail">
           <div role="status" aria-atomic="true" className="sc-paragraph-status">
             {candidate && paragraphStatus(candidate)}
+            {!original && canvas.blocked && <div>{canvas.blocked}</div>}
           </div>
           {original ? "Showing the original PDF" : !canvas.chosen.length ?
             "Drag to move · Double-click to edit · Shift while dragging locks direction" :
-            canvas.blocked ?? (
+            !canvas.blocked && (
               <>
                 <div>{canvas.picture?.kind === "placed" ? "Added image" : oneParagraph ? "Paragraph" : picked ? picked.kind === "text" ?
                   visualRows(picked) > 1 ? `${visualRows(picked)} lines` : "Text" : "Image" :
