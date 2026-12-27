@@ -409,7 +409,8 @@ bounds and grouping confidence. A solid outline means editable, a dashed
 outline means move only, and a dotted outline means inspect only. The PDF
 layers panel names the action and explains restrictions. Switch to **Lines**
 to work with individual lines where allowed. Partial or changed selections
-keep their existing outlines.
+keep their existing outlines. Selecting another object hides the paragraph
+outline, but it does not make an inspect-only paragraph movable.
 
 ## 7. Messages and Save-time errors
 

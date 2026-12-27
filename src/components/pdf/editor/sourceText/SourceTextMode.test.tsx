@@ -345,6 +345,55 @@ describe("SourceTextMode", () => {
     expect(h.canvas.draft?.block.lines.map((l) => l.run.id)).toEqual(["r2"]);
   });
 
+  it("keeps an inspect-only paragraph protected in a mixed selection", async () => {
+    const runs = [HELLO, run("r2", 1, "Hello", 685), run("r3", 2, "Hello", 480)];
+    const proof = checkedLines(runs.map((r) => r.id));
+    proof.verdicts.forEach((v, i) => { v.newRect = { ...runs[i].rect, x: 71 }; });
+    const request = vi.fn().mockResolvedValue(proof);
+    const h = mountTurned(runs, request, true, [{
+      id: "r1", lines: ["r1", "r2"], bounds: { x: 72, y: 682, w: 30, h: 27 },
+      confidence: "low", capability: "inspect", reason: "AMBIGUOUS_CONTINUATION",
+    }, {
+      id: "r3", lines: ["r3"], bounds: runs[2].rect, confidence: "high", capability: "edit", reason: null,
+    }]);
+    act(() => h.canvas.pick(["r1"]));
+    expect(h.canvas.candidate?.capability).toBe("inspect");
+    act(() => h.canvas.toggle("r3", true));
+    expect(h.canvas.chosen).toHaveLength(2);
+    expect(h.canvas.candidate).toBeUndefined();
+    await act(async () => {
+      expect(await h.canvas.nudge(h.canvas.chosen, "ArrowLeft", 1, LAYOUT.geometry)).toBe(false);
+      expect(await h.canvas.arrange("bottom", LAYOUT.geometry)).toBe(false);
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(h.session.objects).toEqual([]);
+    expect(h.canvas.canGroup).toBe(false);
+    expect(h.canvas.blocked).toContain("Choose Lines");
+
+    act(() => h.canvas.toggleSplit());
+    act(() => h.canvas.pick(["r3", "r2"]));
+    expect(h.canvas.canGroup).toBe(true);
+    act(() => h.canvas.toggle("r1", true));
+    expect(h.canvas.blocked).toContain("Select one line");
+  });
+
+  it("allows individual fragments in Lines but protects their full unit alongside an added shape", () => {
+    const runs = [HELLO, run("r2", 1, "Hello", 685)];
+    const h = mountTurned(runs, vi.fn(), true, runs.map((r) => ({
+      id: r.id, lines: [r.id], unit: HELLO.id, bounds: r.rect,
+      confidence: "low", capability: "inspect", reason: "NOT_HORIZONTAL",
+    })));
+    act(() => h.canvas.toggleSplit());
+    act(() => h.session.addRect(0, { x: 10, y: 10, w: 40, h: 20 }));
+    act(() => h.canvas.pick(["r1", "added:" + h.session.objects[0].id]));
+    expect(h.canvas.canGroup).toBe(true);
+    act(() => h.canvas.toggle("r2", true));
+    expect(h.canvas.chosen).toHaveLength(3);
+    expect(h.canvas.blocked).toBeTruthy();
+    act(() => h.canvas.toggle("r1", true));
+    expect(h.canvas.canGroup).toBe(true);
+  });
+
   it("context click preserves a whole selection, groups it in one step and supports keyboard dismissal", () => {
     const base = model({ pageText: { page: pageText([HELLO, run("other", 1, "World", 480)]),
       status: "ready", error: null } });
