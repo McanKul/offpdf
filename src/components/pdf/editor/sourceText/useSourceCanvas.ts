@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { previewSignature, toImageEditIn, toTextEditIn } from "@/lib/editor";
 import { blockText, canEditParagraph, lineText, sourceBlocks, type Paragraph, type Picture, type SourceBlock } from "@/lib/editor/sourceBlocks";
 import { canToggleLayer, objectKey, partitionLayers, type ViewFlag } from "@/lib/editor/layerView";
@@ -112,10 +112,24 @@ export function useSourceCanvas(
   }, [session.selectedIds, session.objects, page.pageIndex, view.protectedObject, session.clearSelection]);
   const chosen = useMemo(() => units.flatMap((u) => u.items), [units]);
   const selected = useMemo(() => chosen.filter(isSource), [chosen]);
+  // Match source IDs even in reverse selection order. Never reuse original bounds after a move or reflow.
+  const candidateFor = useCallback((items: CanvasItem[]) => {
+    if (original || page.duplicate || !model?.paragraphs?.length || !items.length ||
+        items.some((b) => b.kind !== "text" || b.changed || index.byKey.get(b.key)?.group)) return;
+    const ids = new Set(items.flatMap(memberKeys));
+    const matches = model.paragraphs.filter((p) => p.lines.length === ids.size &&
+      p.lines.every((id) => ids.has(id)) && new Set(p.lines).size === ids.size);
+    if (matches.length !== 1) return;
+    // In Lines mode the run keeps its own capability, even inside an uncertain visual unit.
+    if (split && matches[0].unit && ids.size === 1) return;
+    return matches[0];
+  }, [original, page.duplicate, model?.paragraphs, index, split]);
+  const candidate = useMemo(() => candidateFor(chosen), [candidateFor, chosen]);
   const keys = useMemo(() => chosen.map((item) => item.key), [chosen]);
   const keySet = useMemo(() => new Set(keys), [keys]);
   const blocked = units.some((u) => u.incomplete) ? "Wait for all group members to load." :
-    chosen.find((item) => item.locked)?.locked;
+    chosen.find((item) => item.locked)?.locked ??
+    (candidate?.capability === "inspect" ? "Choose Lines to check individual lines." : undefined);
   const single = active && !original && !blocked && !units[0]?.group && chosen.length === 1 ? chosen[0] : null;
   const placed = single?.kind === "added" && single.object.kind === "image" ? single.object : null;
   const inserted = useMemo<EditablePicture | null>(() => placed && ({
@@ -295,7 +309,8 @@ export function useSourceCanvas(
   };
 
   const place = (targets: CanvasItem[], deltas: ReadonlyMap<string, Point>) => {
-    if (!deltas.size || targets.some((i) => i.locked || view.protectedKey(i.key) || index.byKey.get(i.key)?.incomplete)) {
+    if (!deltas.size || candidateFor(targets)?.capability === "inspect" ||
+        targets.some((i) => i.locked || view.protectedKey(i.key) || index.byKey.get(i.key)?.incomplete)) {
       return Promise.resolve(false);
     }
     const offsets = new Map<string, Point>();
@@ -371,6 +386,8 @@ export function useSourceCanvas(
       block = joined;
     }
     pick(selection);
+    // Enter and double-click can reach the editor before the selection has rendered.
+    if (block.lines.length > 1 && candidateFor([block])?.capability === "inspect") return;
     const extent = Math.abs(block.lines[0].run.dir.x) > 0.5 ? block.rect.w : block.rect.h;
     const autoWidth = !block.flow && !block.wrapWidth && !block.moveUnit && !isTurnedParagraph(block) &&
       block.lines.length > 1 && block.lines.some((l) => /\S \S/.test(lineText(l))) &&
@@ -539,7 +556,8 @@ export function useSourceCanvas(
       format.update(patch);
     } },
     picture, removed, crop,
-    paragraph, gesturePreview, device,
+    paragraph, gesturePreview, device, candidateFor,
+    candidate: frozen || paint.active ? undefined : candidate,
     paragraphPreview: paragraphPreview.display && projection.display ?
       { ...paragraphPreview, display: projection.display } : paragraphPreview,
     measureReflow(block: Paragraph, width: number, delta: Point) {

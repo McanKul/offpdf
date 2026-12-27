@@ -402,8 +402,14 @@ The last three give the candidate low confidence: it is a proposal only, never
 one editable object, and each of its lines keeps the capability of its run. A
 low-confidence candidate or unit of several lines is always `inspect`. `reason`
 holds the first code that applies, so a low-confidence candidate with a refused
-line reports `LINE_REFUSED`. Until the canvas reads these candidates (#170), it
-still groups lines with its own copy of the same rules.
+line reports `LINE_REFUSED`.
+
+In **Select**, selecting exactly one candidate's original lines shows its
+bounds and grouping confidence. A solid outline means editable, a dashed
+outline means move only, and a dotted outline means inspect only. The PDF
+layers panel names the action and explains restrictions. Switch to **Lines**
+to work with individual lines where allowed. Partial or changed selections
+keep their existing outlines.
 
 ## 7. Messages and Save-time errors
 
