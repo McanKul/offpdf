@@ -411,6 +411,13 @@
   stroke-dasharray: none;
   fill: rgb(40 100 222 / 6%);
 }
+.sc-layer[data-paragraph] .sc-box.is-active .sc-outline { stroke: none; }
+.sc-paragraph-outline { fill: none; stroke: var(--line); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.sc-layer[data-paragraph="move"] .sc-paragraph-outline { stroke-dasharray: 6 3; }
+.sc-layer[data-paragraph="inspect"] .sc-box.is-active { cursor: help; }
+.sc-layer[data-paragraph="inspect"] .sc-paragraph-outline { stroke-dasharray: 1 4; stroke-linecap: round; }
+.sc-layer[data-paragraph] .sc-box.is-active:focus-visible .sc-outline { fill: rgb(40 100 222 / 18%); }
+.sc-box.is-active:focus-visible ~ .sc-paragraph-outline { stroke: #153d8a; stroke-width: 3; }
 .sc-box.is-dragging { cursor: grabbing; }
 .sc-box.is-dragging .sc-outline { fill: rgb(40 100 222 / 18%); }
 .sc-grip { fill: white; stroke: var(--line); pointer-events: none; }
@@ -537,6 +544,7 @@
 .sc-row[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary); }
 .sc-row[aria-pressed="true"] svg { color: inherit; }
 .sc-detail { line-height: 1.5; }
+.sc-paragraph-status { color: var(--text); overflow-wrap: anywhere; }
 .sc-actions { margin-top: 7px; flex-wrap: wrap; }
 .sc-actions .btn { padding: 5px 9px; }
 .sc-dimensions { margin: 9px 0 0; min-width: 0; padding: 0; border: 0; }
