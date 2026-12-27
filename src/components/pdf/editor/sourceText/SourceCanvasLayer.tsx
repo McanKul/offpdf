@@ -284,7 +284,8 @@ export function SourceCanvasLayer({ canvas, layout, onLeave, surface, gesture, p
   function draw({ block, r, outlines }: typeof ordered[number], shift: Feedback | null) {
     const active = canvas.keySet.has(block.key);
     if (!active && block.kind === "image" && isPageImage(block.rect, layout.geometry)) return null;
-    const hint = active && candidate?.capability === "inspect" ? paragraphStatus(candidate) : undefined;
+    const hint = active && candidate?.capability === "inspect" ? paragraphStatus(candidate) :
+      active ? canvas.blocked : undefined;
     const resizable = canvas.picture === block;
     const column = canvas.paragraph === block && block.kind === "text" && !canvas.frozen
       ? columnAxis(block, mapping) : null;

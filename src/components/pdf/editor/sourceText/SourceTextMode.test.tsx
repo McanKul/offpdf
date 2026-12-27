@@ -369,6 +369,9 @@ describe("SourceTextMode", () => {
     expect(h.session.objects).toEqual([]);
     expect(h.canvas.canGroup).toBe(false);
     expect(h.canvas.blocked).toContain("Choose Lines");
+    expect(host.querySelector(".sc-paragraph-status")?.textContent).toContain(h.canvas.blocked);
+    const titles = [...host.querySelectorAll(".sc-box.is-active > title")].map((el) => el.textContent);
+    expect(titles).toEqual([h.canvas.blocked, h.canvas.blocked]);
 
     act(() => h.canvas.toggleSplit());
     act(() => h.canvas.pick(["r3", "r2"]));
