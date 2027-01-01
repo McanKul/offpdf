@@ -49,7 +49,7 @@ pub mod textexport;
 pub mod validate_output;
 
 use crate::error::AppError;
-use crate::models::{JobHandle, JobUpdate, PageGroup, PagePick, RotateGroup, SplitMode};
+use crate::models::{JobHandle, JobUpdate, PageGroup, PagePick, RangePair, RotateGroup, SplitMode};
 use crate::utils::process::run_qpdf;
 use crate::utils::temp;
 use std::path::Path;
@@ -684,12 +684,12 @@ pub fn split(
             require_input(&p.path)?;
         }
     }
-    ensure_dir(output_dir)?;
     let stem = file_stem(&picks[0].path);
     let dir = Path::new(output_dir);
 
     match mode {
         SplitMode::EveryN { n } => {
+            ensure_dir(output_dir)?;
             let chunk = (*n).max(1) as usize;
             let total_chunks = picks.len().div_ceil(chunk);
             let mut outputs: Vec<String> = Vec::new();
@@ -717,31 +717,13 @@ pub fn split(
             Ok(outputs)
         }
         SplitMode::Ranges { ranges } => {
-            if ranges.is_empty() {
-                return Err(AppError::new(
-                    "NO_RANGES",
-                    "No ranges given",
-                    "Enter at least one page range, e.g. 1-5.",
-                ));
-            }
-            let n = picks.len() as u32;
+            let ranges = validated_split_ranges(ranges, picks.len() as u32)?;
+            ensure_dir(output_dir)?;
             let total = ranges.len();
-            let mut outputs: Vec<String> = Vec::new();
-            for (idx, r) in ranges.iter().enumerate() {
+            let mut outputs = Vec::with_capacity(total);
+            for (idx, (lo, hi)) in ranges.into_iter().enumerate() {
                 if handle.is_cancelled() {
                     return Err(AppError::cancelled());
-                }
-                let lo = r.start.min(r.end).max(1);
-                let hi = r.start.max(r.end).min(n);
-                if lo > n {
-                    return Err(AppError::new(
-                        "INVALID_RANGE",
-                        "Range out of bounds",
-                        format!(
-                            "Range {}-{} is outside the {n}-page document.",
-                            r.start, r.end
-                        ),
-                    ));
                 }
                 let slice = &picks[(lo as usize - 1)..=(hi as usize - 1)];
                 let outfile = dir.join(format!("{stem}_p{lo}-{hi}.pdf"));
@@ -765,9 +747,91 @@ pub fn split(
     }
 }
 
+/// Check all output names before writing. The normalized endpoints also
+/// determine the page slice, so different ranges can safely share pages.
+fn validated_split_ranges(ranges: &[RangePair], n: u32) -> Result<Vec<(u32, u32)>, AppError> {
+    if ranges.is_empty() {
+        return Err(AppError::new(
+            "NO_RANGES",
+            "No ranges given",
+            "Enter at least one page range, e.g. 1-5.",
+        ));
+    }
+    let mut seen = std::collections::HashMap::new();
+    let mut normalized = Vec::with_capacity(ranges.len());
+    for (idx, r) in ranges.iter().enumerate() {
+        let lo = r.start.min(r.end).max(1);
+        let hi = r.start.max(r.end).min(n);
+        if lo > hi {
+            return Err(AppError::new(
+                "INVALID_RANGE",
+                "Range out of bounds",
+                format!(
+                    "Range {}-{} is outside the {n}-page document.",
+                    r.start, r.end
+                ),
+            ));
+        }
+        if let Some(first) = seen.insert((lo, hi), idx + 1) {
+            return Err(AppError::new(
+                "DUPLICATE_RANGE",
+                "Duplicate page range",
+                format!(
+                    "Remove entry {} ({lo}-{hi}). It repeats entry {first}.",
+                    idx + 1
+                ),
+            ));
+        }
+        normalized.push((lo, hi));
+    }
+    Ok(normalized)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{format_ranges, parse_pages, spec_is_full_range};
+    use super::{
+        format_ranges, parse_pages, spec_is_full_range, validated_split_ranges, RangePair,
+    };
+
+    #[test]
+    fn split_rejects_duplicate_output_ranges() {
+        let range = |start, end| RangePair { start, end };
+        for ranges in [
+            vec![range(1, 3), range(1, 3)],
+            vec![range(2, 2), range(2, 2)],
+            vec![range(1, 4), range(3, 1)],
+        ] {
+            let err = validated_split_ranges(&ranges, 3).unwrap_err();
+            assert_eq!(err.code, "DUPLICATE_RANGE");
+        }
+        let late = [range(3, 3), range(1, 2), range(2, 3), range(1, 2)];
+        let err = validated_split_ranges(&late, 3).unwrap_err();
+        assert_eq!(err.message, "Remove entry 4 (1-2). It repeats entry 2.");
+    }
+
+    #[test]
+    fn split_keeps_overlapping_ranges_in_order() {
+        let ranges = [
+            RangePair { start: 2, end: 3 },
+            RangePair { start: 1, end: 2 },
+        ];
+        assert_eq!(
+            validated_split_ranges(&ranges, 3).unwrap(),
+            [(2, 3), (1, 2)]
+        );
+    }
+
+    #[test]
+    fn split_rejects_late_out_of_bounds_ranges() {
+        let ranges = [
+            RangePair { start: 1, end: 2 },
+            RangePair { start: 4, end: 5 },
+        ];
+        assert_eq!(
+            validated_split_ranges(&ranges, 3).unwrap_err().code,
+            "INVALID_RANGE"
+        );
+    }
 
     #[test]
     fn full_range_specs_detected() {

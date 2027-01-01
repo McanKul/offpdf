@@ -20,6 +20,7 @@ import { estimateRequiredBytes } from "@/lib/validation";
 import type { SplitMode } from "@/lib/types";
 import { useSettingsStore } from "@/state/settingsStore";
 import { useWorkspace } from "@/state/workspaceStore";
+import { parseRanges } from "./parseRanges";
 
 const tool = getTool("split");
 
@@ -29,26 +30,6 @@ const MODE_TABS: TabItem<Mode>[] = [
   { id: "everyN", label: "Every N pages" },
   { id: "ranges", label: "By ranges" },
 ];
-
-/** Parse "1-5, 6-10, 11" into [{start,end}] over a doc of `total` pages. */
-function parseRanges(
-  text: string,
-  total: number,
-): { ok: true; ranges: { start: number; end: number }[] } | { ok: false; error: string } {
-  const tokens = text.split(/[,\n]/).map((t) => t.trim()).filter(Boolean);
-  if (tokens.length === 0) return { ok: false, error: "Enter at least one range, e.g. 1-5, 6-10." };
-  const ranges: { start: number; end: number }[] = [];
-  for (const tok of tokens) {
-    const m = tok.match(/^(\d+)\s*-\s*(\d+)$/) || tok.match(/^(\d+)$/);
-    if (!m) return { ok: false, error: `“${tok}” is not a valid range (use 1-5 or 7).` };
-    const start = Number(m[1]);
-    const end = Number(m[2] ?? m[1]);
-    if (start < 1 || end < 1 || start > end) return { ok: false, error: `“${tok}” is not a valid range.` };
-    if (end > total) return { ok: false, error: `“${tok}” is beyond the ${total}-page document.` };
-    ranges.push({ start, end });
-  }
-  return { ok: true, ranges };
-}
 
 export function SplitPage() {
   const files = useWorkspace((s) => s.files);

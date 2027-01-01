@@ -12,6 +12,7 @@ All notable project changes should be documented here.
 
 ### Fixed
 
+- Split PDF now flags repeated ranges such as `2,2-2` before writing any files. Distinct ranges can still overlap (#192).
 - Adding another object to a selection no longer lets you drag an inspect-only paragraph. The editor explains why the selection cannot move (#188).
 - Compare PDFs now reports changes smaller than 0.01% instead of calling the pages identical. Only a zero difference shows “No visual difference detected” (#189).
 - A finished job no longer shows “0 B · 100% smaller”, or a wrong total, when an output size cannot be read. The size and savings appear only when every output size is known, and a previous job's size is not shown while new results load (#190).
