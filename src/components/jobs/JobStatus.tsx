@@ -12,19 +12,33 @@ import { basename, dirname, formatBytes } from "@/lib/formatBytes";
 import { useWorkspace } from "@/state/workspaceStore";
 import type { JobController } from "./useJob";
 
-/** Fetches the total size of the produced files and renders a size readout. */
+/**
+ * Fetches the total size of the produced files and renders a size readout.
+ * The readout only appears when every output size is known: a failed lookup is
+ * not a zero-byte file, so one failure hides the total and the savings.
+ */
 function SizeReadout({ outputs, inputBytes }: { outputs: string[]; inputBytes?: number }) {
-  const [bytes, setBytes] = useState<number | null>(null);
+  const key = outputs.join("|");
+  // The total is stored with the outputs it belongs to, so a previous job's
+  // size is never shown while the sizes of new results are still loading.
+  const [total, setTotal] = useState<{ key: string; bytes: number } | null>(null);
   useEffect(() => {
     let on = true;
-    Promise.all(outputs.map((p) => getFileInfo(p).then((i) => i.sizeBytes).catch(() => 0)))
-      .then((sizes) => on && setBytes(sizes.reduce((a, b) => a + b, 0)))
-      .catch(() => {});
+    setTotal(null);
+    if (outputs.length === 0) return;
+    Promise.all(outputs.map((p) => getFileInfo(p).then((i) => i.sizeBytes)))
+      .then((sizes) => {
+        if (on) setTotal({ key, bytes: sizes.reduce((a, b) => a + b, 0) });
+      })
+      .catch(() => {
+        // At least one size is unknown, so there is no honest total to show.
+      });
     return () => {
       on = false;
     };
-  }, [outputs.join("|")]);
+  }, [key]);
 
+  const bytes = total && total.key === key ? total.bytes : null;
   if (bytes == null) return null;
   const pct = inputBytes && inputBytes > 0 ? Math.round((1 - bytes / inputBytes) * 100) : null;
   return (
