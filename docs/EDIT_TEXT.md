@@ -370,9 +370,9 @@ The codes are append-only from this release. The single source of truth is
 
 ### Paragraph candidates
 
-This section describes the engine on `development` after v0.6.0. The
-released canvas already edits paragraphs; the new detector adds grouping
-evidence and capabilities, not a new editing mode.
+The canvas in v0.6.0 already edits paragraphs. The changes below are in
+the source code, not the v0.6.0 download. They show which lines the detector
+grouped together and what you can do with them in **Select**.
 
 Inspecting a page also groups its visible lines into paragraph candidates
 (`paragraphs` in the page DTO, #169). Detection is read-only: it reads the

@@ -26,27 +26,27 @@ and a heading might be drawn as outlines. Reflow stays on the page; it doesn't
 repaginate the document. See the [editing guide](./docs/EDIT_TEXT.md) for what
 OffPDF can verify and why some objects stay read-only.
 
-## What's on development
+## Unreleased changes
 
-These changes are in the integration branch, separate from the v0.6.0 download:
+These changes are in the source code but not in the v0.6.0 download:
 
 - [Editability report](./fixtures/editability/README.md): run a repeatable set
   of edits on synthetic PDFs and compare the saved results with a baseline.
 - [Paragraph detection](./docs/EDIT_TEXT.md#paragraph-candidates): the engine
   groups lines and reports how confident it is. This helps distinguish a real
   paragraph from adjacent table cells or columns.
+- [Paragraph selection](https://github.com/McanKul/offpdf/issues/170): **Select**
+  outlines the lines that belong together. The outline shows whether you can
+  edit, move or only inspect the paragraph. Grouping confidence is shown separately.
 
 ## Next on the canvas
 
-1. [Show paragraph boundaries and confidence](https://github.com/McanKul/offpdf/issues/170).
-   Before you drag or type, make it clear which lines belong together and
-   whether the selection can be edited, moved or only inspected.
-2. [Decide what to do when a font lacks a character](https://github.com/McanKul/offpdf/issues/174).
-   Compare keeping the PDF's font, explicitly choosing another face and
-   refusing the change. Check that text stays searchable and looks right in
-   other readers. Never substitute a font silently.
+[What happens when a font lacks a character?](https://github.com/McanKul/offpdf/issues/174)
+Compare keeping the PDF's font, explicitly choosing another face and refusing
+the change. Check that text stays searchable and looks right in other readers.
+Never substitute a font silently.
 
-For both, a change should survive **preview → save a copy → reopen** without
+Every change should survive **preview → save a copy → reopen** without
 moving unrelated text. Tests should include columns, mixed fonts and rotated
 pages, not just a clean single-column example.
 
