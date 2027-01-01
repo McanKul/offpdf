@@ -6,8 +6,15 @@ All notable project changes should be documented here.
 
 ### Added
 
+- PDF Canvas now outlines a selected paragraph and shows how confidently its lines were grouped. The outline distinguishes editable, move-only and inspect-only paragraphs (#170, #187).
 - `npm run report:editability` measures what the source editor can change in a synthetic corpus of fixture, producer-style, encrypted and damaged PDFs, with refusal reasons, operation outcomes, timings and peak memory per document. CI compares the outcomes with `fixtures/editability/baseline.json` (#166). See [fixtures/editability/README.md](fixtures/editability/README.md).
 - Inspecting a page now also returns its paragraph candidates: groups of existing lines with their bounds, a confidence, what can be offered for them (edit, move or inspect) and a reason code when that is limited. Detection runs in Rust, is read-only and deterministic, and is checked against the labelled paragraph fixtures. Text that does not run left to right on the displayed page, or a line that could continue two paragraphs, is never offered as one editable paragraph (#169). See [docs/EDIT_TEXT.md](docs/EDIT_TEXT.md#paragraph-candidates).
+
+### Fixed
+
+- Adding another object to a selection no longer lets you drag an inspect-only paragraph. The editor explains why the selection cannot move (#188).
+- Compare PDFs now reports changes smaller than 0.01% instead of calling the pages identical. Only a zero difference shows “No visual difference detected” (#189).
+- A finished job no longer shows “0 B · 100% smaller”, or a wrong total, when an output size cannot be read. The size and savings appear only when every output size is known, and a previous job's size is not shown while new results load (#190).
 
 ## 0.6.0 - 2026-12-21
 
