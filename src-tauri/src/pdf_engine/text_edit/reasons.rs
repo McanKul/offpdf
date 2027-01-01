@@ -199,6 +199,18 @@ pub enum TextWarningCode {
     PreviewUnavailable,
 }
 
+/// Why a paragraph candidate (#169) is not offered as one editable object, or why its grouping
+/// is uncertain, in priority order. Each line keeps its own `TextReason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ParagraphReason {
+    PageRefused,
+    LineRefused,
+    TooManyLines,
+    NotHorizontal,
+    AmbiguousContinuation,
+}
+
 /// Which control a `STYLE_UNAVAILABLE` refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -645,6 +657,17 @@ impl EditProblemCode {
         P::PenDrift,
         P::StateChanged,
         P::EditVerifyFailed,
+    ];
+}
+
+#[cfg(test)]
+impl ParagraphReason {
+    pub const ALL: &'static [ParagraphReason] = &[
+        ParagraphReason::PageRefused,
+        ParagraphReason::LineRefused,
+        ParagraphReason::TooManyLines,
+        ParagraphReason::NotHorizontal,
+        ParagraphReason::AmbiguousContinuation,
     ];
 }
 

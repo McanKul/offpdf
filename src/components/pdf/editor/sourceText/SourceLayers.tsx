@@ -3,6 +3,7 @@ import { Icon } from "@/components/ui/Icon";
 import { LayerBrowser, useLayerFilters } from "./LayerBrowser";
 import { ParagraphEditor } from "./ParagraphEditor";
 import { canEditParagraph, selectedParagraph } from "@/lib/editor/sourceBlocks";
+import { paragraphStatus } from "@/lib/editor/sourceTextCopy";
 import { visualRows } from "@/lib/editor/sourceReflow";
 import { isTurnedParagraph } from "@/lib/editor/sourceTurn";
 import { SelectionTransform } from "./SelectionTransform";
@@ -22,7 +23,7 @@ export function SourceLayers({ canvas, page, layout, onLine, sheet, unified }: {
 }) {
   const filters = useLayerFilters();
   const [naming, setNaming] = useState<string | null>(null);
-  const { blocks, selected, keys, frozen, original } = canvas;
+  const { blocks, selected, keys, frozen, original, candidate } = canvas;
   const picked = canvas.chosen.length === 1 ? selected[0] : null;
   const oneParagraph = selected.length > 1 && canvas.units.length === 1 && !canvas.units[0].group && selected.every(b => b.kind === "text");
   const allSource = selected.length === canvas.chosen.length;
@@ -108,9 +109,13 @@ export function SourceLayers({ canvas, page, layout, onLine, sheet, unified }: {
         </div>
       ))}
       {(!!blocks.length || canvas.chosen.length > 0) && <div className="sc-detail">
+          <div role="status" aria-atomic="true" className="sc-paragraph-status">
+            {candidate && paragraphStatus(candidate)}
+            {!original && canvas.blocked && <div>{canvas.blocked}</div>}
+          </div>
           {original ? "Showing the original PDF" : !canvas.chosen.length ?
             "Drag to move · Double-click to edit · Shift while dragging locks direction" :
-            canvas.blocked ?? (
+            !canvas.blocked && (
               <>
                 <div>{canvas.picture?.kind === "placed" ? "Added image" : oneParagraph ? "Paragraph" : picked ? picked.kind === "text" ?
                   visualRows(picked) > 1 ? `${visualRows(picked)} lines` : "Text" : "Image" :

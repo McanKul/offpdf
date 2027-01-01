@@ -25,6 +25,9 @@ pub const FORM_DEPTH_MAX: usize = 8;
 pub const FORM_PAINTS_PER_PAGE_MAX: usize = 4_096;
 pub const GLYPHS_PER_PAGE_MAX: usize = 400_000;
 pub const RUNS_PER_PAGE_MAX: usize = 20_000;
+/// A page with more visible lines is not grouped into paragraphs: every line stays its own
+/// low-confidence candidate (`TOO_MANY_LINES`).
+pub const PARAGRAPH_LINES_MAX: usize = 5_000;
 pub const RUN_MEMBERS_MAX: usize = 256;
 pub const FONTS_PER_PAGE_MAX: usize = 256;
 pub const FONT_PROGRAM_MAX_DECODED: usize = 16 << 20;

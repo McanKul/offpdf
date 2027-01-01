@@ -232,8 +232,10 @@ describe("SourceTextMode", () => {
       get canvas() { return canvas; }, get session() { return session; } };
   }
 
-  function mountTurned(runs: TextRun[], request: TextPreviewController["request"], showCanvas = false) {
-    const base = model({ pageText: { page: pageText(runs), status: "ready", error: null }, preview: preview({ request }) });
+  function mountTurned(runs: TextRun[], request: TextPreviewController["request"], showCanvas = false,
+    paragraphs?: PageText["paragraphs"]) {
+    const dto = { ...pageText(runs), paragraphs };
+    const base = model({ pageText: { page: dto, status: "ready", error: null }, preview: preview({ request }) });
     const guard = { current: null as SourceTextGuard | null };
     let canvas!: SourceCanvas, session!: EditSession, id = 0;
     function Harness() {
@@ -264,6 +266,136 @@ describe("SourceTextMode", () => {
       }),
     };
   }
+
+  it("shows one source outline only for the exact selected lines, in either selection order", () => {
+    const request = vi.fn();
+    const h = mountTurned([HELLO, run("r2", 1, "Hello", 685)], request, true, [{
+      id: "r1", lines: ["r1", "r2"], bounds: { x: 71, y: 680, w: 35, h: 31 },
+      confidence: "high", capability: "edit", reason: null,
+    }]);
+    const outline = () => host.querySelectorAll(".sc-paragraph-outline");
+    expect(outline()).toHaveLength(0);
+    act(() => { host.querySelector(".sc-box")!.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
+    expect(outline()).toHaveLength(1);
+    for (const [attr, value] of Object.entries({ x: 71, y: 81, width: 35, height: 31 })) {
+      expect(Number(outline()[0].getAttribute(attr))).toBeCloseTo(value);
+    }
+    expect(host.querySelector(".sc-detail [role=status]")?.textContent).toContain("Editable · High confidence");
+    act(() => h.canvas.toggleSplit());
+    act(() => h.canvas.pick(["r1"]));
+    expect(outline()).toHaveLength(0);
+    act(() => h.canvas.pick(["r2", "r1"]));
+    expect(outline()).toHaveLength(1);
+    expect(h.session.objects).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
+    act(() => h.session.setSourceText({ pageIndex: 0, sourcePageIndex: 0, sourceFingerprint: "fp", run: HELLO,
+      text: HELLO.text, style: {}, move: { x: 10, y: 0 }, rect: { ...HELLO.rect, x: 82 } }));
+    act(() => h.canvas.pick(["r1", "r2"]));
+    expect(h.canvas.chosen).toHaveLength(2);
+    expect(outline()).toHaveLength(0);
+  });
+
+  it.each([["r1", "r3"], ["r1", "r1"]])("rejects a partial or repeated match (%s, %s)", (a, b) => {
+    const h = mountTurned([HELLO, run("r2", 1, "Hello", 685)], vi.fn(), true, [{
+      id: a, lines: [a, b], bounds: HELLO.rect, confidence: "high", capability: "edit", reason: null,
+    }]);
+    act(() => h.canvas.pick(["r1"]));
+    expect(host.querySelector(".sc-paragraph-outline")).toBeNull();
+    expect(host.querySelector(".sc-paragraph-status")?.textContent).toBe("");
+  });
+
+  it.each([["move", "Move only"], ["inspect", "Inspect only"]] as const)(
+    "uses capability for LINE_REFUSED (%s), independently of confidence", (capability, label) => {
+      const h = mountTurned([{ ...TILTED, moveOnly: capability === "move" }], vi.fn(), true, [{
+        id: TILTED.id, lines: [TILTED.id], bounds: TILTED.rect, confidence: "high", capability, reason: "LINE_REFUSED",
+      }]);
+      act(() => h.canvas.pick([TILTED.id]));
+      const status = host.querySelector(".sc-detail [role=status]")?.textContent;
+      expect(status).toContain(label + " · High confidence");
+      expect(status).toContain("A line cannot be rewritten.");
+      expect(host.querySelector(".sc-paragraph-outline")).not.toBeNull();
+    },
+  );
+
+  it("keeps confidence separate from edit permission on a single line", () => {
+    const h = mountTurned([HELLO], vi.fn(), true, [{
+      id: HELLO.id, lines: [HELLO.id], bounds: HELLO.rect, confidence: "low", capability: "edit", reason: "TOO_MANY_LINES",
+    }]);
+    act(() => h.canvas.pick([HELLO.id]));
+    expect(host.querySelector(".sc-paragraph-status")?.textContent).toContain("Editable · Low confidence");
+    expect(h.button("Edit text").disabled).toBe(false);
+  });
+
+  it("keeps individual lines editable when a proposed paragraph is for inspection only", async () => {
+    const request = vi.fn();
+    const h = mountTurned([HELLO, run("r2", 1, "Hello", 685)], request, true, [{
+      id: "r1", lines: ["r1", "r2"], bounds: { x: 72, y: 682, w: 30, h: 27 },
+      confidence: "low", capability: "inspect", reason: "NOT_HORIZONTAL",
+    }]);
+    act(() => { host.querySelector(".sc-box")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(h.canvas.draft).toBeNull();
+    expect(host.querySelector(".sc-detail [role=status]")?.textContent).toContain("Inspect only · Low confidence");
+    expect(h.button("Edit text")).toBeUndefined();
+    await act(async () => { expect(await h.canvas.nudge(h.canvas.chosen, "ArrowLeft", 1, LAYOUT.geometry)).toBe(false); });
+    expect(request).not.toHaveBeenCalled();
+    act(() => h.canvas.toggleSplit());
+    act(() => h.canvas.pick(["r2"]));
+    expect(host.querySelector(".sc-paragraph-outline")).toBeNull();
+    act(() => h.button("Edit text").click());
+    expect(h.canvas.draft?.block.lines.map((l) => l.run.id)).toEqual(["r2"]);
+  });
+
+  it("keeps an inspect-only paragraph protected in a mixed selection", async () => {
+    const runs = [HELLO, run("r2", 1, "Hello", 685), run("r3", 2, "Hello", 480)];
+    const proof = checkedLines(runs.map((r) => r.id));
+    proof.verdicts.forEach((v, i) => { v.newRect = { ...runs[i].rect, x: 71 }; });
+    const request = vi.fn().mockResolvedValue(proof);
+    const h = mountTurned(runs, request, true, [{
+      id: "r1", lines: ["r1", "r2"], bounds: { x: 72, y: 682, w: 30, h: 27 },
+      confidence: "low", capability: "inspect", reason: "AMBIGUOUS_CONTINUATION",
+    }, {
+      id: "r3", lines: ["r3"], bounds: runs[2].rect, confidence: "high", capability: "edit", reason: null,
+    }]);
+    act(() => h.canvas.pick(["r1"]));
+    expect(h.canvas.candidate?.capability).toBe("inspect");
+    act(() => h.canvas.toggle("r3", true));
+    expect(h.canvas.chosen).toHaveLength(2);
+    expect(h.canvas.candidate).toBeUndefined();
+    await act(async () => {
+      expect(await h.canvas.nudge(h.canvas.chosen, "ArrowLeft", 1, LAYOUT.geometry)).toBe(false);
+      expect(await h.canvas.arrange("bottom", LAYOUT.geometry)).toBe(false);
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(h.session.objects).toEqual([]);
+    expect(h.canvas.canGroup).toBe(false);
+    expect(h.canvas.blocked).toContain("Choose Lines");
+    expect(host.querySelector(".sc-paragraph-status")?.textContent).toContain(h.canvas.blocked);
+    const titles = [...host.querySelectorAll(".sc-box.is-active > title")].map((el) => el.textContent);
+    expect(titles).toEqual([h.canvas.blocked, h.canvas.blocked]);
+
+    act(() => h.canvas.toggleSplit());
+    act(() => h.canvas.pick(["r3", "r2"]));
+    expect(h.canvas.canGroup).toBe(true);
+    act(() => h.canvas.toggle("r1", true));
+    expect(h.canvas.blocked).toContain("Select one line");
+  });
+
+  it("allows individual fragments in Lines but protects their full unit alongside an added shape", () => {
+    const runs = [HELLO, run("r2", 1, "Hello", 685)];
+    const h = mountTurned(runs, vi.fn(), true, runs.map((r) => ({
+      id: r.id, lines: [r.id], unit: HELLO.id, bounds: r.rect,
+      confidence: "low", capability: "inspect", reason: "NOT_HORIZONTAL",
+    })));
+    act(() => h.canvas.toggleSplit());
+    act(() => h.session.addRect(0, { x: 10, y: 10, w: 40, h: 20 }));
+    act(() => h.canvas.pick(["r1", "added:" + h.session.objects[0].id]));
+    expect(h.canvas.canGroup).toBe(true);
+    act(() => h.canvas.toggle("r2", true));
+    expect(h.canvas.chosen).toHaveLength(3);
+    expect(h.canvas.blocked).toBeTruthy();
+    act(() => h.canvas.toggle("r1", true));
+    expect(h.canvas.canGroup).toBe(true);
+  });
 
   it("context click preserves a whole selection, groups it in one step and supports keyboard dismissal", () => {
     const base = model({ pageText: { page: pageText([HELLO, run("other", 1, "World", 480)]),

@@ -20,7 +20,7 @@ import { addedItem, addedKey, arrangeUnits, constrainMove, indexUnits, isSource,
 import { displayDeltaToPdf } from "@/lib/editor/alignSelection";
 import type { PageGeometry, PdfRect, Point } from "@/lib/editor";
 import { compactImageEffects } from "@/lib/editor/serialize";
-import { toAppError } from "@/lib/types";
+import { toAppError, type ParagraphCandidate } from "@/lib/types";
 import { pickImageFile, previewImage } from "@/lib/tauriCommands";
 import { beginCrop, cropPreset, setCropMargin, setCropRegion, type CropDraft, type CropSide } from "./pictureCrop";
 import { cropPicture, replacePicture, transformPicture, type EditablePicture, type PictureChange, type PictureTool, type Region } from "./pictureGeometry";
@@ -30,6 +30,31 @@ import { useSelectionFormat, useGesturePreview } from "./useSelectionFormat";
 
 import { useDeviceFonts } from "./useDeviceFonts";
 import { useParagraphPreview, type ParagraphDraft as Draft } from "./useParagraphPreview";
+
+// An outline requires an exact match. A movement restriction still applies if
+// the selection also contains other text, a picture or a manually added object.
+function inspectOnlyGuard(paragraphs: ParagraphCandidate[] | undefined, split: boolean) {
+  const protectedLines: string[][] = [];
+  const units = new Map<string, string[]>();
+  for (const { capability, lines, unit } of paragraphs ?? []) {
+    if (capability !== "inspect" || !lines.length || new Set(lines).size !== lines.length) continue;
+    // In Lines mode a single fragment keeps its own permissions, but selecting
+    // the whole uncertain visual unit again must not make it movable.
+    if (split && unit) {
+      const members = units.get(unit);
+      if (members) members.push(...lines);
+      else units.set(unit, [...lines]);
+      if (lines.length === 1) continue;
+    }
+    protectedLines.push(lines);
+  }
+  for (const lines of units.values()) if (lines.length > 1) protectedLines.push(lines);
+  return (targets: CanvasItem[]) => {
+    if (!protectedLines.length || !targets.length) return false;
+    const selected = new Set(targets.flatMap((item) => item.kind === "text" ? memberKeys(item) : []));
+    return protectedLines.some((lines) => lines.length <= selected.size && lines.every((id) => selected.has(id)));
+  };
+}
 
 export function useSourceCanvas(
   page: SourceTextPage, session: EditSession, active: boolean, original: boolean,
@@ -112,10 +137,28 @@ export function useSourceCanvas(
   }, [session.selectedIds, session.objects, page.pageIndex, view.protectedObject, session.clearSelection]);
   const chosen = useMemo(() => units.flatMap((u) => u.items), [units]);
   const selected = useMemo(() => chosen.filter(isSource), [chosen]);
+  // Match source IDs even in reverse selection order. Never reuse original bounds after a move or reflow.
+  const paragraphs = original || page.duplicate ? undefined : model?.paragraphs;
+  const candidate = useMemo(() => {
+    if (!paragraphs?.length || !chosen.length ||
+        chosen.some((b) => b.kind !== "text" || b.changed || index.byKey.get(b.key)?.group)) return;
+    const ids = new Set(chosen.flatMap(memberKeys));
+    const matches = paragraphs.filter((p) => p.lines.length === ids.size &&
+      p.lines.every((id) => ids.has(id)) && new Set(p.lines).size === ids.size);
+    if (matches.length !== 1) return;
+    // In Lines mode the run keeps its own capability, even inside an uncertain visual unit.
+    if (split && matches[0].unit && ids.size === 1) return;
+    return matches[0];
+  }, [chosen, paragraphs, index, split]);
+  const containsInspectOnly = useMemo(() => inspectOnlyGuard(paragraphs, split), [paragraphs, split]);
+  const inspectHint = useMemo(() => {
+    if (!containsInspectOnly(chosen)) return;
+    return split ? "Select one line at a time to check what you can change." : "Choose Lines to check individual lines.";
+  }, [containsInspectOnly, chosen, split]);
   const keys = useMemo(() => chosen.map((item) => item.key), [chosen]);
   const keySet = useMemo(() => new Set(keys), [keys]);
   const blocked = units.some((u) => u.incomplete) ? "Wait for all group members to load." :
-    chosen.find((item) => item.locked)?.locked;
+    chosen.find((item) => item.locked)?.locked ?? inspectHint;
   const single = active && !original && !blocked && !units[0]?.group && chosen.length === 1 ? chosen[0] : null;
   const placed = single?.kind === "added" && single.object.kind === "image" ? single.object : null;
   const inserted = useMemo<EditablePicture | null>(() => placed && ({
@@ -295,7 +338,8 @@ export function useSourceCanvas(
   };
 
   const place = (targets: CanvasItem[], deltas: ReadonlyMap<string, Point>) => {
-    if (!deltas.size || targets.some((i) => i.locked || view.protectedKey(i.key) || index.byKey.get(i.key)?.incomplete)) {
+    if (!deltas.size || containsInspectOnly(targets) ||
+        targets.some((i) => i.locked || view.protectedKey(i.key) || index.byKey.get(i.key)?.incomplete)) {
       return Promise.resolve(false);
     }
     const offsets = new Map<string, Point>();
@@ -371,6 +415,8 @@ export function useSourceCanvas(
       block = joined;
     }
     pick(selection);
+    // Enter and double-click can reach the editor before the selection has rendered.
+    if (block.lines.length > 1 && containsInspectOnly([block])) return;
     const extent = Math.abs(block.lines[0].run.dir.x) > 0.5 ? block.rect.w : block.rect.h;
     const autoWidth = !block.flow && !block.wrapWidth && !block.moveUnit && !isTurnedParagraph(block) &&
       block.lines.length > 1 && block.lines.some((l) => /\S \S/.test(lineText(l))) &&
@@ -539,7 +585,8 @@ export function useSourceCanvas(
       format.update(patch);
     } },
     picture, removed, crop,
-    paragraph, gesturePreview, device,
+    paragraph, gesturePreview, device, containsInspectOnly,
+    candidate: frozen || paint.active ? undefined : candidate,
     paragraphPreview: paragraphPreview.display && projection.display ?
       { ...paragraphPreview, display: projection.display } : paragraphPreview,
     measureReflow(block: Paragraph, width: number, delta: Point) {

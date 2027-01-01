@@ -34,7 +34,7 @@ const INSPECT_SAMPLE: usize = 20;
 const PREVIEW_SAMPLE: usize = 10;
 
 /// Peak resident set size of this process in MiB (`getrusage(RUSAGE_SELF)`).
-fn peak_rss_mib() -> f64 {
+pub(crate) fn peak_rss_mib() -> f64 {
     #[repr(C)]
     struct Rusage {
         words: [i64; 18], // 2 × timeval (16 bytes each on macOS and Linux) + 14 longs

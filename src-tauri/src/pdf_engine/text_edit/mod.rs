@@ -72,6 +72,7 @@ pub(crate) mod cache;
 pub(crate) mod copy_picture;
 pub(crate) mod dto;
 pub(crate) mod export;
+pub(crate) mod paragraphs;
 pub(crate) mod service;
 
 // Tests and test helpers
@@ -79,6 +80,9 @@ pub(crate) mod service;
 // into the Windows test binary; the product and all other tests still build.
 #[cfg(all(test, unix))]
 pub(crate) mod bench;
+// The editability report (#166) reuses the benchmark's peak-RSS probe.
+#[cfg(all(test, unix))]
+pub(crate) mod editability;
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]

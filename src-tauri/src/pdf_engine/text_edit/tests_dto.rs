@@ -109,6 +109,32 @@ fn page_sample() -> PageTextDto {
         style: None,
         substituted: false,
     };
+    // A visible line drawn through a Form XObject: refused, so its paragraph is too.
+    let form_line = TextRunDto {
+        id: "t1:0123456789abcdef-4d2:0:x14.0:0-17".into(),
+        order: 2,
+        line: 2,
+        text: "Logo caption".into(),
+        rect: RectDto {
+            x: 72.0,
+            y: 617.5,
+            w: 63.0,
+            h: 11.5,
+        },
+        origin: VecDto { x: 72.0, y: 620.0 },
+        dir: VecDto { x: 1.0, y: 0.0 },
+        ascent: 8.75,
+        descent: 2.25,
+        caret_offsets: vec![
+            0.0, 6.0, 12.0, 18.0, 24.0, 27.0, 33.0, 38.5, 44.0, 47.0, 49.5, 55.5, 63.0,
+        ],
+        editable: false,
+        move_only: false,
+        reason: Some(TextReason::NestedForm),
+        metrics: None,
+        style: None,
+        substituted: false,
+    };
     let font = |key: &str, name: &str, alphabet: &str, embedded: bool| TextFontDto {
         key: key.into(),
         display_name: name.into(),
@@ -119,17 +145,20 @@ fn page_sample() -> PageTextDto {
         widths: alphabet.chars().map(|_| 500.0).collect(),
         word_space: alphabet.contains(' '),
     };
+    let layers = vec![super::dto::SourceLayerDto {
+        name: "Visible layer".into(),
+        members: vec![editable.id.clone()],
+    }];
+    let runs = vec![editable, refused, form_line];
     PageTextDto {
         artwork: Vec::new(),
         fingerprint: "0123456789abcdef-4d2".into(),
         page_index: 0,
         page_reason: None,
         has_optional_content: true,
-        layers: vec![super::dto::SourceLayerDto {
-            name: "Visible layer".into(),
-            members: vec![editable.id.clone()],
-        }],
-        runs: vec![editable, refused],
+        paragraphs: super::paragraphs::detect(&runs, &layers, 0, false),
+        layers,
+        runs,
         images: Vec::new(),
         fonts: vec![
             font("f11-0", "Calibri Bold", " 0267I", true),
@@ -284,6 +313,19 @@ fn contract() -> Value {
                 stroke_width: None,
             }),
             members: vec![],
+        })),
+        // A unit of two lines on a turned page: low confidence, offered for inspection only.
+        "ParagraphCandidate": ser(serde_json::to_value(super::paragraphs::ParagraphDto {
+            id: "t1:0123456789abcdef-4d2:0:300-310".into(),
+            lines: vec![
+                "t1:0123456789abcdef-4d2:0:300-310".into(),
+                "t1:0123456789abcdef-4d2:0:320-344".into(),
+            ],
+            bounds: RectDto { x: 72.0, y: 560.0, w: 180.0, h: 26.5 },
+            unit: Some("t1:0123456789abcdef-4d2:0:300-310".into()),
+            confidence: super::paragraphs::ParagraphConfidence::Low,
+            capability: super::paragraphs::ParagraphCapability::Inspect,
+            reason: Some(super::reasons::ParagraphReason::NotHorizontal),
         })),
         "TextPreview": ser(serde_json::to_value(preview_sample())),
         "TextEditIn": text_edit_in_sample(),

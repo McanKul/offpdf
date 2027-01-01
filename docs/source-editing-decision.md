@@ -1,6 +1,10 @@
 # Existing source-content editing decision
 
-Status: concluded on 2026-10-04 for #11 and #33.
+> **Historical decision · 2026-10-04 · #11 and #33.** This is the original
+> read-only experiment, not the current feature list. The editor now uses
+> classification during page inspection and verifies supported changes before
+> saving. See [PDF Canvas](./EDIT_TEXT.md#choose-the-right-editing-mode) and
+> the [current editor contract](../src/lib/editor/EDIT_MODEL.md).
 
 ## Decision
 

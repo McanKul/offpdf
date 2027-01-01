@@ -8,7 +8,22 @@
  * `FILE_ERROR_COPY` mirrors those rows for the frontend's own guards.
  */
 
-import type { TextEditProblemCode, TextFace, TextPageReason, TextReason, TextStyleField, TextWarningCode } from "../types";
+import type { ParagraphCandidate, TextEditProblemCode, TextFace, TextPageReason, TextReason, TextStyleField, TextWarningCode } from "../types";
+
+/** A refusal can allow movement. Confidence describes grouping, not the permitted action. */
+export function paragraphStatus(p: ParagraphCandidate): string {
+  const action = p.capability === "edit" ? "Editable" : p.capability === "move" ? "Move only" : "Inspect only";
+  const label = p.lines.length === 1 ? "Line" : "Paragraph";
+  const status = label + " · " + action + " · " + (p.confidence === "high" ? "High" : "Low") + " confidence";
+  switch (p.reason) {
+    case "PAGE_REFUSED": return status + ". This page cannot be edited.";
+    case "LINE_REFUSED": return status + ". A line cannot be rewritten.";
+    case "TOO_MANY_LINES": return status + ". Too many lines to group on this page.";
+    case "NOT_HORIZONTAL": return status + ". Text does not run left to right on this page.";
+    case "AMBIGUOUS_CONTINUATION": return status + ". A line could belong to more than one paragraph.";
+    default: return status;
+  }
+}
 
 export interface ReasonCopy {
   short: string;

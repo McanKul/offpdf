@@ -6,6 +6,7 @@ import {
 } from "@/lib/editor";
 import { isPageImage, resizeImageBox } from "@/lib/editor/sourceImage";
 import { bounds, canEditParagraph, type Paragraph, type SourceBlock } from "@/lib/editor/sourceBlocks";
+import { paragraphStatus } from "@/lib/editor/sourceTextCopy";
 import { obliqueOutlines } from "@/lib/editor/obliqueText";
 import { continuationHeight, visualRows, type ParagraphEdit } from "@/lib/editor/sourceReflow";
 import { addedKey, isSource, type CanvasItem } from "@/lib/editor/canvasLayout";
@@ -88,7 +89,8 @@ export function useCanvasDrag(canvas: SourceCanvas | undefined, layout: PageLayo
     const unit = canvas.index.byKey.get(block.key);
     const targets = active ? canvas.chosen : unit?.items ?? [block];
     if (!active) canvas.pick([block.key]);
-    if (unit?.incomplete || (active && canvas.blocked) || targets.some((b) => b.locked)) return;
+    if (unit?.incomplete || targets.some((b) => b.locked) ||
+        (active ? canvas.blocked : canvas.containsInspectOnly(targets))) return;
     const box = pdfRectToViewport(bounds(targets.map((i) => i.rect)),
       makeMapping(layout.geometry, layout.cssWidth, layout.cssHeight));
     drag.current = {
@@ -233,6 +235,7 @@ export function SourceCanvasLayer({ canvas, layout, onLeave, surface, gesture, p
   gesture: ReturnType<typeof useCanvasDrag>;
 }) {
   const { offset, ghostOffset, dropped } = gesture;
+  const candidate = !offset && !dropped ? canvas.candidate : undefined;
   const mapping = makeMapping(layout.geometry, layout.cssWidth, layout.cssHeight);
   const size = displayedSize(layout.geometry);
   const unit = layout.geometry.userUnit ?? 1;
@@ -281,6 +284,8 @@ export function SourceCanvasLayer({ canvas, layout, onLeave, surface, gesture, p
   function draw({ block, r, outlines }: typeof ordered[number], shift: Feedback | null) {
     const active = canvas.keySet.has(block.key);
     if (!active && block.kind === "image" && isPageImage(block.rect, layout.geometry)) return null;
+    const hint = active && candidate?.capability === "inspect" ? paragraphStatus(candidate) :
+      active ? canvas.blocked : undefined;
     const resizable = canvas.picture === block;
     const column = canvas.paragraph === block && block.kind === "text" && !canvas.frozen
       ? columnAxis(block, mapping) : null;
@@ -304,7 +309,7 @@ export function SourceCanvasLayer({ canvas, layout, onLeave, surface, gesture, p
             canvas.edit(block, [block.key], point);
           }
         }} onKeyDown={(e) => keyDown(e, block)}>
-        <title>{block.locked ?? (block.kind === "image" ? "Drag to move · Hold Shift while dragging to lock direction · Double-click to crop"
+        <title>{block.locked ?? hint ?? (block.kind === "image" ? "Drag to move · Hold Shift while dragging to lock direction · Double-click to crop"
           : canEditParagraph(block) ? "Drag to move · Hold Shift while dragging to lock direction · Double-click to edit"
           : "Drag to move · This text cannot be rewritten")}</title>
         {outlines ? outlines.map((points, i) => <polygon key={i} className="sc-outline"
@@ -394,13 +399,16 @@ export function SourceCanvasLayer({ canvas, layout, onLeave, surface, gesture, p
     hits = [...source, ...placed.map(({ node, below }) => ({ node, z: 2 * below }))]
       .sort((a, b) => a.z - b.z).map(({ node }) => node);
   }
+  const frame = candidate && pdfRectToViewport(candidate.bounds, mapping);
   return (
-    <g data-source-text="" className="sc-layer" role="group" aria-label="PDF content"
+    <g data-source-text="" className="sc-layer" role="group" aria-label="PDF content" data-paragraph={candidate?.capability}
       style={canvas.draft ? { visibility: "hidden" } : undefined}>
       {surface && ghostOffset && !ghostOffset.flow && rects.length > 0 &&
         <DragGhost source={surface} rects={rects} layout={layout} offset={ghostOffset}
           hidden={shown || (!!dropped && !!layout.painted && layout.painted === paintedProof.current)} />}
       {hits}
+      {frame && <rect className="sc-paragraph-outline" aria-hidden="true" pointerEvents="none"
+        x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx={2} />}
     </g>
   );
 }

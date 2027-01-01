@@ -15,8 +15,13 @@ latest release-ready code.
 3. Open the pull request against `McanKul/offpdf:development`, not `main`.
 4. Link the related issue and explain how you verified the change.
 
-For a larger feature or behavior change, open an issue first so the scope can be
-agreed before significant work begins.
+Check the [roadmap](./ROADMAP.md) and [open issues](https://github.com/McanKul/offpdf/issues)
+before starting a larger change. If an issue already covers your idea, leave
+a short note there. Otherwise, open one and describe the task you want to
+make easier. A sample made with dummy text is more useful than a private PDF.
+
+If you spot a security problem, use the [private reporting instructions](./SECURITY.md)
+instead of opening an issue.
 
 ## Before opening a pull request
 
@@ -31,19 +36,29 @@ agreed before significant work begins.
 
 ## Local Setup
 
+Use Node 22.12 or newer in the 22.x series, stable Rust and the
+[desktop prerequisites](./README.md#prerequisites). From the repository root:
+
 ```bash
-npm install
+npm ci
 npm run tauri:dev
 ```
 
-Useful checks:
+### Checks
+
+Run the frontend checks before submitting a code change:
 
 ```bash
 npm run check:versions
 npm run build
 npm test
+```
+
+For Rust changes, build the frontend first, then run:
+
+```bash
 cargo check --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml
+OFFPDF_REQUIRE_ENGINES=1 cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
 ```
 
 Text-edit verification tests need qpdf ≥ 11 and Poppler (`pdftotext`,
@@ -59,6 +74,23 @@ producer fixture, and regenerating benchmarks and goldens are in
 `src-tauri/Cargo.toml`, the OffPDF entry in `src-tauri/Cargo.lock`, and
 `src-tauri/tauri.conf.json`. Update these together when changing the version.
 CI runs this check on pull requests and reports mismatched files and values.
+
+### Working on PDF Canvas
+
+- Start with the [sample PDF](./docs/assets/orbit.pdf) or a small synthetic
+  document. Check undo and redo, save a copy, reopen it and compare it to the
+  preview. For text edits, check search and selection as well as appearance.
+- For paragraph detection, validate the [labelled fixtures](./fixtures/paragraph-layout/README.md)
+  with the same command CI uses:
+
+  ```bash
+  LC_ALL=C python3 -m unittest discover -s fixtures/paragraph-layout -p 'test_layout.py'
+  ```
+
+- If an edit is newly accepted or refused, run `npm run report:editability`.
+  Inspect the [report and baseline](./fixtures/editability/README.md) and
+  explain any intended change in the PR. Don't refresh the baseline just to
+  make a failing check pass.
 
 ## Engineering guidelines
 
@@ -78,5 +110,5 @@ CI runs this check on pull requests and reports mismatched files and values.
 - `npm run build` passes.
 - `npm test` passes.
 - `cargo check --manifest-path src-tauri/Cargo.toml` passes for Rust changes.
-- `cargo test --manifest-path src-tauri/Cargo.toml` passes for Rust changes.
+- Rust library tests pass with the PDF engines enabled for Rust changes.
 - Documentation is updated when needed.

@@ -8,15 +8,15 @@ body:
     id: problem
     attributes:
       label: What problem would this solve?
-      description: Describe the PDF workflow or frustration.
-      placeholder: I often need to...
+      description: What are you trying to do in the desktop app? Use an example without private details.
+      placeholder: I need to change a date in a table without moving the next column.
     validations:
       required: true
   - type: textarea
     id: solution
     attributes:
       label: What would you like OffPDF to do?
-      description: Describe the ideal behavior.
+      description: Describe what should happen on screen and in the saved PDF.
     validations:
       required: true
   - type: textarea

@@ -21,6 +21,11 @@ human-authored label, not a prediction from Poppler; it is `null` for the
 ambiguous case. The manifest makes no claim about editability or the current
 paragraph-grouping algorithm.
 
+`paragraphs::tests_layout` in `src-tauri` checks the paragraph detection
+(#169) against these labels: every labelled group must be one selection, in
+the labelled reading order, and no candidate of the ambiguous fixture may be
+offered as one editable paragraph.
+
 From this directory, regenerate and check with Python 3 and Poppler
 (`pdfinfo` and `pdftotext`):
 

@@ -8,6 +8,10 @@ tag, build log, and resulting artifact must remain traceable to one another.
 
 - Apple Silicon macOS releases are signed with an Apple Developer ID certificate,
   notarized by Apple, and verified before publication.
+- Linux x64 releases include an AppImage and a matching SHA-256 file. The
+  [Linux workflow](./.github/workflows/linux-release.yml) builds and
+  smoke-tests the package in Debian 12 containers, then checks the digest and
+  the release tag before attaching both files to a draft release.
 - Windows x64 installers may be published only through GitHub Releases while the
   Authenticode workflow is being prepared. They must be clearly marked as
   unsigned, include a SHA-256 file, and pass the documented build, install,
@@ -15,6 +19,10 @@ tag, build log, and resulting artifact must remain traceable to one another.
 - Unsigned Windows installers are not linked from offpdf.com. Once Authenticode
   is enabled, the application executable, installer, and uninstaller must pass
   signature and timestamp verification before the website links the package.
+
+A checksum lets you check that the downloaded file matches the one listed
+on GitHub. It does not authenticate the publisher or replace a code signature.
+See [Downloads](./README.md#downloads) for Windows and Linux instructions.
 
 ## Roles and approval
 

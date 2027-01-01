@@ -210,6 +210,10 @@ export type TextReason =
   | "PER_GLYPH_TEXT" | "NO_WRITABLE_GLYPHS";
 /** Why nothing on a page can be changed (every run is refused, none listed). */
 export type TextPageReason = "MALFORMED_CONTENT" | "UNSUPPORTED_FILTER" | "PAGE_TOO_COMPLEX" | "GEOMETRY";
+/** Why a paragraph candidate is not offered as one editable object, or why its grouping is
+ * uncertain (#169), in priority order. Each line keeps its own `TextReason`. */
+export type ParagraphReason =
+  | "PAGE_REFUSED" | "LINE_REFUSED" | "TOO_MANY_LINES" | "NOT_HORIZONTAL" | "AMBIGUOUS_CONTINUATION";
 /** Why one edit can't be applied (preview verdicts; `AppError.code` at Save). */
 export type TextEditProblemCode =
   | "GLYPH_MISSING" | "SPACE_NOT_WRITABLE" | "INVALID_TEXT" | "TEXT_TOO_LONG" | "TEXT_OUTSIDE_VISIBLE_AREA"
@@ -312,6 +316,23 @@ export interface ImageOccurrence {
   /** Why it can't be moved, when it can't. */
   reason: TextReason | "MASKED_IMAGE" | "SHARED_XOBJECT" | "TRANSFORMED_IMAGE" | null;
 }
+/** Existing source lines that read as one paragraph (#169), from `paragraphs.rs`. Detection is
+ * read-only: edits still go through the lines' own source path. */
+export interface ParagraphCandidate {
+  /** The first line's run ID. */
+  id: string;
+  /** Run IDs, top to bottom. */
+  lines: string[];
+  /** Union of the lines' ink boxes, unrotated user space (the frame of `TextRun.rect`). */
+  bounds: TextRect;
+  /** Candidates of one visual unit move together but reflow separately: the unit's first run ID. */
+  unit?: string;
+  /** `low`: a proposal only, never one editable object; its lines keep their own capability. */
+  confidence: "high" | "low";
+  /** What may be offered for the candidate as one object. */
+  capability: "edit" | "move" | "inspect";
+  reason: ParagraphReason | null;
+}
 export interface PageText {
   artwork?: import("./editor/nativePaint").NativePaint[];
   fingerprint: string;
@@ -319,6 +340,8 @@ export interface PageText {
   pageIndex: number;
   pageReason: TextPageReason | null;
   runs: TextRun[];
+  /** Paragraph candidates over `runs`, in reading order. Rust always sends them. */
+  paragraphs?: ParagraphCandidate[];
   /** Directly painted image occurrences (not text). */
   images: ImageOccurrence[];
   /** Even a page without editable objects may have hidden vector layers. */

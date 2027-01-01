@@ -1,16 +1,18 @@
+<!-- Target development for regular contributions. Link an issue when available. -->
 ## Summary
 
 -
 
-## Why
-
--
+Related issue:
 
 ## Validation
 
-- [ ] `npm run build`
-- [ ] `npm test`
-- [ ] `cargo check --manifest-path src-tauri/Cargo.toml`
+<!-- List the checks you ran. For docs, check the links and examples.
+For code, run npm run check:versions, npm run build and npm test.
+For Rust, include cargo check and library tests (see CONTRIBUTING.md).
+For PDF edits, compare the preview with a reopened copy. Use synthetic files. -->
+
+-
 
 ## Privacy Checklist
 
