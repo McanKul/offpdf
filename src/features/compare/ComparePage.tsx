@@ -130,7 +130,11 @@ export function ComparePage() {
             <div className="row gap-sm mt" style={{ alignItems: "center" }}>
               <span className="cmp-legend"><span className="cmp-legend__swatch" /> changed</span>
               <span className="muted" style={{ fontSize: 13 }}>
-                {diff.changedPercent < 0.01 ? "Identical pages" : `${diff.changedPercent.toFixed(2)}% of the page changed`}
+                {diff.changedPercent === 0
+                  ? "No visual difference detected"
+                  : diff.changedPercent < 0.01
+                    ? "<0.01% of the page changed"
+                    : `${diff.changedPercent.toFixed(2)}% of the page changed`}
               </span>
             </div>
           )}
